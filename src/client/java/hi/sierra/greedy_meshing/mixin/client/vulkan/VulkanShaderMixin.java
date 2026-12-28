@@ -119,7 +119,7 @@ public abstract class VulkanShaderMixin {
         source = source.replace(
                 "void main() {",
                 "layout (location = " + loc + ") out vec3 v_BlockPos;\n"
-                        + "layout (location = " + (loc + 1) + ") out float v_GreedyFaceId;\n\n"
+                        + "layout (location = " + (loc + 1) + ") flat out int v_GreedyFaceId;\n\n"
                         + "void main() {"
         );
         int lastBrace = source.lastIndexOf('}');
@@ -141,7 +141,7 @@ public abstract class VulkanShaderMixin {
         // injection point. Both cases keep it in scope for `Color.a`.
         source = source.substring(0, lastBrace)
                 + "\n    v_BlockPos = vec3(Position.xyz) * vec3(1.0 / 2048.0);\n"
-                + "    v_GreedyFaceId = Color.a * 255.0;\n"
+                + "    v_GreedyFaceId = int(round(Color.a * 255.0));\n"
                 + source.substring(lastBrace);
         return source;
     }
@@ -155,7 +155,7 @@ public abstract class VulkanShaderMixin {
         source = source.replace(
                 "void main() {",
                 "layout (location = " + loc + ") in vec3 v_BlockPos;\n"
-                        + "layout (location = " + (loc + 1) + ") in float v_GreedyFaceId;\n\n"
+                        + "layout (location = " + (loc + 1) + ") flat in int v_GreedyFaceId;\n\n"
                         + "void main() {"
         );
 
@@ -176,21 +176,22 @@ public abstract class VulkanShaderMixin {
 
         String injection =
                 "\n    // ---- Greedy Meshing UV tiling ----\n"
-                        + "    int _gm_faceId = int(round(v_GreedyFaceId));\n"
+                        + "    int _gm_faceId = v_GreedyFaceId;\n"
                         + "    bool _gm_isGreedy = _gm_faceId >= 234 && _gm_faceId <= 251;\n"
                         + (hasVertexColor
                             ? "    vec4 _gm_VertexColor = vertexColor;\n    if (_gm_isGreedy) _gm_VertexColor.a = 1.0;\n"
                             : "")
                         + "    vec2 _gm_TexCoord = texCoord0;\n"
-                        + "    vec2 _gm_du = dFdx(texCoord0);\n"
-                        + "    vec2 _gm_dv = dFdy(texCoord0);\n"
+                        + "    vec2 _gm_du = vec2(0.0);\n"
+                        + "    vec2 _gm_dv = vec2(0.0);\n"
                         + "    if (_gm_isGreedy) {\n"
                         + "        int _gm_spritePixels;\n"
                         + "        int _gm_face;\n"
-                        + "        if (_gm_faceId >= 234 && _gm_faceId <= 239) { _gm_spritePixels = 64; _gm_face = _gm_faceId - 234; }\n"
-                        + "        else if (_gm_faceId >= 240 && _gm_faceId <= 245) { _gm_spritePixels = 32; _gm_face = _gm_faceId - 240; }\n"
+                        + "        if (_gm_faceId <= 239) { _gm_spritePixels = 64; _gm_face = _gm_faceId - 234; }\n"
+                        + "        else if (_gm_faceId <= 245) { _gm_spritePixels = 32; _gm_face = _gm_faceId - 240; }\n"
                         + "        else { _gm_spritePixels = 16; _gm_face = _gm_faceId - 246; }\n"
-                        + "        vec2 _gm_spriteSize = float(_gm_spritePixels) / vec2(textureSize(Sampler0, 0));\n"
+                        + "        vec2 _gm_pixelSize = 1.0 / vec2(textureSize(Sampler0, 0));\n"
+                        + "        vec2 _gm_spriteSize = float(_gm_spritePixels) * _gm_pixelSize;\n"
                         + "        vec2 _gm_spriteOrigin = texCoord0 - _gm_spriteSize * 0.5;\n"
                         + "        vec2 _gm_local;\n"
                         + "        if      (_gm_face == 0) _gm_local = vec2(fract(v_BlockPos.x), 1.0 - fract(v_BlockPos.z));\n"
@@ -200,7 +201,7 @@ public abstract class VulkanShaderMixin {
                         + "        else if (_gm_face == 4) _gm_local = vec2(fract(v_BlockPos.z), 1.0 - fract(v_BlockPos.y));\n"
                         + "        else                    _gm_local = vec2(1.0 - fract(v_BlockPos.z), 1.0 - fract(v_BlockPos.y));\n"
                         + "        vec2 _gm_uv = _gm_spriteOrigin + _gm_local * _gm_spriteSize;\n"
-                        + "        vec2 _gm_halfTexel = 0.5 / vec2(textureSize(Sampler0, 0));\n"
+                        + "        vec2 _gm_halfTexel = _gm_pixelSize * 0.5;\n"
                         + "        _gm_TexCoord = clamp(_gm_uv, _gm_spriteOrigin + _gm_halfTexel, _gm_spriteOrigin + _gm_spriteSize - _gm_halfTexel);\n"
                         + "        if (_gm_face <= 1) { _gm_du = dFdx(v_BlockPos.xz) * _gm_spriteSize; _gm_dv = dFdy(v_BlockPos.xz) * _gm_spriteSize; }\n"
                         + "        else if (_gm_face <= 3) { _gm_du = dFdx(v_BlockPos.xy) * _gm_spriteSize; _gm_dv = dFdy(v_BlockPos.xy) * _gm_spriteSize; }\n"

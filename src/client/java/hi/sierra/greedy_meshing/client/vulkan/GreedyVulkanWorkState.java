@@ -24,17 +24,23 @@ import java.util.Arrays;
 public final class GreedyVulkanWorkState {
     private static final int CELLS = GreedyMesher.SECTION_SIZE * GreedyMesher.SECTION_SIZE * GreedyMesher.SECTION_SIZE;
     private final BlockState[] sectionStates = new BlockState[CELLS];
-    private final long[][] faceMergeKeys = new long[6][CELLS];
+    private final int[][] faceMergeKeys = new int[6][CELLS];
+    private final int[] eligibleIndices = new int[CELLS];
 
     private BuilderResources resources;
     private BlockAndTintGetter world;
-    private BlockPos sectionOrigin;
+    private int baseX;
+    private int baseY;
+    private int baseZ;
+    private boolean hasOrigin;
     // Decided once per build (see GreedyVanillaWorkState.greedyActive) so every hook agrees.
     private boolean greedyActive;
     private long sectionKey = Long.MIN_VALUE;
     private int eligibleCount;
     private boolean captureDebug;
     private boolean emitted;
+    private BlockState lastVerdictState;
+    private boolean lastVerdict;
 
     // Pre-allocated scratch to keep the emit hot path allocation-free (one per worker thread).
     public final float[] scratchCorners = new float[12];
@@ -48,15 +54,50 @@ public final class GreedyVulkanWorkState {
     public final float[] scratchTintB = new float[4];
 
     public void reset(BuilderResources resources) {
+        clearTouchedStates();
         this.resources = resources;
         this.world = null;
-        this.sectionOrigin = null;
+        this.hasOrigin = false;
         this.greedyActive = GreedyRuntimeState.isRuntimeGreedyActive();
         this.sectionKey = Long.MIN_VALUE;
-        this.eligibleCount = 0;
         this.emitted = false;
         this.captureDebug = GreedyConfig.debugWireframe() || GreedyConfig.debugTrianglesHud() || GreedyConfig.debugComparison();
-        Arrays.fill(this.sectionStates, null);
+        this.lastVerdictState = null;
+    }
+
+    /** Keeps the reusable arrays on the worker thread while dropping per-build references. */
+    public void release() {
+        clearTouchedStates();
+        this.resources = null;
+        this.world = null;
+        this.hasOrigin = false;
+        this.lastVerdictState = null;
+        this.scratchLighting.cache = null;
+    }
+
+    private void clearTouchedStates() {
+        int count = this.eligibleCount;
+        if (count > 0) {
+            BlockState[] states = this.sectionStates;
+            int[] indices = this.eligibleIndices;
+            for (int i = 0; i < count; i++) {
+                states[indices[i]] = null;
+            }
+            this.eligibleCount = 0;
+        }
+    }
+
+    public boolean hasVerdictFor(BlockState state) {
+        return state == lastVerdictState && lastVerdictState != null;
+    }
+
+    public boolean lastVerdictFor(BlockState state) {
+        return state == lastVerdictState && lastVerdictState != null && lastVerdict;
+    }
+
+    public void rememberVerdict(BlockState state, boolean verdict) {
+        this.lastVerdictState = state;
+        this.lastVerdict = verdict;
     }
 
     /** True once the greedy emit has run for this compile. VulkanMod calls {@code endDrawing()} once
@@ -74,8 +115,19 @@ public final class GreedyVulkanWorkState {
         return sectionStates;
     }
 
-    public long[][] faceMergeKeys() {
+    public int[][] faceMergeKeys() {
         return faceMergeKeys;
+    }
+
+    public int[] eligibleIndices() {
+        return eligibleIndices;
+    }
+
+    public void addEligible(int idx, BlockState state) {
+        if (sectionStates[idx] == null) {
+            eligibleIndices[eligibleCount++] = idx;
+        }
+        sectionStates[idx] = state;
     }
 
     public BuilderResources resources() {
@@ -90,13 +142,29 @@ public final class GreedyVulkanWorkState {
         this.world = world;
     }
 
-    public BlockPos sectionOrigin() {
-        return sectionOrigin;
+    public boolean hasOrigin() {
+        return hasOrigin;
     }
 
-    public void sectionOrigin(BlockPos sectionOrigin) {
-        this.sectionOrigin = sectionOrigin;
-        this.greedyActive = GreedyRuntimeState.isRuntimeGreedyActive(sectionOrigin);
+    public int baseX() {
+        return baseX;
+    }
+
+    public int baseY() {
+        return baseY;
+    }
+
+    public int baseZ() {
+        return baseZ;
+    }
+
+    public void setOrigin(int originX, int originY, int originZ, long sectionKey) {
+        this.baseX = originX;
+        this.baseY = originY;
+        this.baseZ = originZ;
+        this.hasOrigin = true;
+        this.sectionKey = sectionKey;
+        this.greedyActive = GreedyRuntimeState.isRuntimeGreedyActive(originX >> 4, originZ >> 4);
     }
 
     public boolean greedyActive() {
@@ -107,16 +175,8 @@ public final class GreedyVulkanWorkState {
         return sectionKey;
     }
 
-    public void sectionKey(long sectionKey) {
-        this.sectionKey = sectionKey;
-    }
-
     public int eligibleCount() {
         return eligibleCount;
-    }
-
-    public void incrementEligibleCount() {
-        this.eligibleCount++;
     }
 
     public boolean captureDebug() {

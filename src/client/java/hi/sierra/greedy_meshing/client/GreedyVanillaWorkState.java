@@ -12,7 +12,7 @@ public final class GreedyVanillaWorkState {
     private static final int CELLS = GreedyMesher.SECTION_SIZE * GreedyMesher.SECTION_SIZE * GreedyMesher.SECTION_SIZE;
     private final BlockState[] sectionStates = new BlockState[CELLS];
     private final BitSet[] visibleFaces = GreedyMesher.createFaceMaskArray();
-    private final long[][] faceMergeKeys = new long[6][CELLS];
+    private final int[][] faceMergeKeys = new int[6][CELLS];
     private final int[] eligibleIndices = new int[CELLS];
     private int baseX, baseY, baseZ;
     private int eligibleCount;
@@ -20,6 +20,9 @@ public final class GreedyVanillaWorkState {
     // Decided once per compile: the player can cross a chunk boundary mid-build, and re-evaluating
     // the min-merge-distance check per call could suppress blocks for merging, then skip the emit.
     private boolean greedyActive;
+    // One-entry memo for per-block eligibility verdict.
+    private BlockState lastVerdictState;
+    private boolean lastVerdict;
 
     // Pre-allocated scratch objects for emitGreedyQuad to avoid per-call allocation
     public final float[] scratchCorners = new float[12];
@@ -32,23 +35,47 @@ public final class GreedyVanillaWorkState {
     public final float[] scratchTintG = new float[4];
     public final float[] scratchTintB = new float[4];
 
-    // Per-compile cache for face layer lookups: key = (stateHash << 32) | dirOrdinal.
-    // Open-addressing array avoids Long autoboxing and HashMap overhead.
-    public static final int LAYER_CACHE_SIZE = 128; // must be power of 2
-    public final long[] layerCacheKeys = new long[LAYER_CACHE_SIZE];
-    public final Object[] layerCacheValues = new Object[LAYER_CACHE_SIZE];
-
     public void reset(SectionPos sectionPos) {
-        Arrays.fill(sectionStates, null);
-        GreedyMesher.clearFaceMaskArray(visibleFaces);
+        clearTouchedStates();
         baseX = sectionPos.minBlockX();
         baseY = sectionPos.minBlockY();
         baseZ = sectionPos.minBlockZ();
-        eligibleCount = 0;
         initialized = true;
         greedyActive = GreedyRuntimeState.isRuntimeGreedyActive(sectionPos.x(), sectionPos.z());
-        Arrays.fill(layerCacheKeys, 0L);
-        Arrays.fill(layerCacheValues, null);
+        lastVerdictState = null;
+    }
+
+    /** Keeps the reusable arrays on the worker thread while dropping per-build references. */
+    public void release() {
+        clearTouchedStates();
+        initialized = false;
+        lastVerdictState = null;
+        scratchLighting.cache = null;
+    }
+
+    private void clearTouchedStates() {
+        int count = this.eligibleCount;
+        if (count > 0) {
+            BlockState[] states = this.sectionStates;
+            int[] indices = this.eligibleIndices;
+            for (int i = 0; i < count; i++) {
+                states[indices[i]] = null;
+            }
+            this.eligibleCount = 0;
+        }
+    }
+
+    public boolean hasVerdictFor(BlockState state) {
+        return state == lastVerdictState && lastVerdictState != null;
+    }
+
+    public boolean lastVerdictFor(BlockState state) {
+        return state == lastVerdictState && lastVerdictState != null && lastVerdict;
+    }
+
+    public void rememberVerdict(BlockState state, boolean verdict) {
+        this.lastVerdictState = state;
+        this.lastVerdict = verdict;
     }
 
     public boolean initialized() { return initialized; }
@@ -59,7 +86,7 @@ public final class GreedyVanillaWorkState {
     public BlockState[] sectionStates() { return sectionStates; }
     public BitSet[] visibleFaces() { return visibleFaces; }
     public int eligibleCount() { return eligibleCount; }
-    public long[][] faceMergeKeys() { return faceMergeKeys; }
+    public int[][] faceMergeKeys() { return faceMergeKeys; }
     public int[] eligibleIndices() { return eligibleIndices; }
 
     public void addEligible(int idx, BlockState state) {

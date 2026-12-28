@@ -2,8 +2,10 @@ package hi.sierra.greedy_meshing.client;
 
 import net.minecraft.core.SectionPos;
 
+import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
@@ -20,6 +22,13 @@ public final class GreedyPerformanceStats {
     private static final LongAdder BUILD_NANOS = new LongAdder();
     private static final LongAdder BUILD_COUNT = new LongAdder();
     private static final AtomicLong BUILD_MAX_NANOS = new AtomicLong();
+
+    // Optional per-section sample buffer for /greedybench percentile reporting (p50/p95/p99).
+    // Disabled during normal play so chunk-build threads pay zero overhead.
+    private static final int MAX_BENCH_SAMPLES = 32768;
+    private static volatile boolean benchSamplingEnabled;
+    private static final long[] BENCH_SAMPLES = new long[MAX_BENCH_SAMPLES];
+    private static final AtomicInteger BENCH_SAMPLE_COUNT = new AtomicInteger();
 
     /**
      * Per-section geometry for sections that are currently built, keyed by
@@ -48,6 +57,7 @@ public final class GreedyPerformanceStats {
         BUILD_NANOS.reset();
         BUILD_COUNT.reset();
         BUILD_MAX_NANOS.set(0);
+        BENCH_SAMPLE_COUNT.set(0);
         LIVE_SECTIONS.clear();
         LIVE_EMITTED.set(0);
         LIVE_VANILLA_EQUIVALENT.set(0);
@@ -118,6 +128,33 @@ public final class GreedyPerformanceStats {
         BUILD_NANOS.add(nanos);
         BUILD_COUNT.increment();
         BUILD_MAX_NANOS.accumulateAndGet(nanos, Math::max);
+        if (benchSamplingEnabled) {
+            int idx = BENCH_SAMPLE_COUNT.getAndIncrement();
+            if (idx < MAX_BENCH_SAMPLES) {
+                BENCH_SAMPLES[idx] = nanos;
+            }
+        }
+    }
+
+    public static void setBenchSamplingEnabled(boolean enabled) {
+        benchSamplingEnabled = enabled;
+        if (!enabled) {
+            BENCH_SAMPLE_COUNT.set(0);
+        }
+    }
+
+    public static long[] copySortedBuildSamplesNanos() {
+        int count = Math.min(BENCH_SAMPLE_COUNT.get(), MAX_BENCH_SAMPLES);
+        if (count <= 0) {
+            return new long[0];
+        }
+        long[] copy = Arrays.copyOf(BENCH_SAMPLES, count);
+        Arrays.sort(copy);
+        return copy;
+    }
+
+    public static long buildMaxNanos() {
+        return BUILD_MAX_NANOS.get();
     }
 
     public static long buildCount() {

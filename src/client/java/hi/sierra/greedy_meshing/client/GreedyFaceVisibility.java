@@ -61,7 +61,7 @@ public final class GreedyFaceVisibility {
             GreedySectionCache cache,
             BlockState[] sectionStates,
             BitSet[] visibleFaces,
-            long[][] faceMergeKeys,
+            int[][] faceMergeKeys,
             int baseX,
             int baseY,
             int baseZ,
@@ -69,7 +69,10 @@ public final class GreedyFaceVisibility {
             int eligibleCount
     ) {
         GreedyMesher.clearFaceMaskArray(visibleFaces);
-        BlockPos.MutableBlockPos samplePos = new BlockPos.MutableBlockPos();
+        //? if <1.21.2 {
+        /*BlockPos.MutableBlockPos samplePos = new BlockPos.MutableBlockPos();
+        BlockPos.MutableBlockPos selfPos = new BlockPos.MutableBlockPos();
+        *///?}
         int visits = eligibleIndices != null
                 ? eligibleCount
                 : GreedyMesher.SECTION_SIZE * GreedyMesher.SECTION_SIZE * GreedyMesher.SECTION_SIZE;
@@ -86,6 +89,10 @@ public final class GreedyFaceVisibility {
             int worldX = baseX + x;
             int worldY = baseY + y;
             int worldZ = baseZ + z;
+            boolean isWater = state.is(Blocks.WATER);
+            // Lazily evaluated once per water block (instead of once per visible face).
+            // 0 = unknown, 1 = flat, -1 = non-flat.
+            byte waterFlat = 0;
             for (Direction face : FACES) {
                 int nx = x + face.getStepX();
                 int ny = y + face.getStepY();
@@ -97,27 +104,29 @@ public final class GreedyFaceVisibility {
                     continue;
                 }
 
-                samplePos.set(worldX + face.getStepX(), worldY + face.getStepY(), worldZ + face.getStepZ());
-                BlockState neighbor = cache.state(samplePos.getX(), samplePos.getY(), samplePos.getZ());
+                int wxN = worldX + face.getStepX();
+                int wyN = worldY + face.getStepY();
+                int wzN = worldZ + face.getStepZ();
+                BlockState neighbor = cache.state(wxN, wyN, wzN);
                 //? if >=1.21.2 {
                 if (Block.shouldRenderFace(state, neighbor, face)) {
                 //?} else {
-                /*if (Block.shouldRenderFace(state, world, new BlockPos(worldX, worldY, worldZ), face, samplePos)) {
+                /*samplePos.set(wxN, wyN, wzN);
+                selfPos.set(worldX, worldY, worldZ);
+                if (Block.shouldRenderFace(state, world, selfPos, face, samplePos)) {
                 *///?}
                     visibleFaces[face.ordinal()].set(idx);
                     int mergeKey;
-                    if (state.is(Blocks.WATER)) {
-                        // Water only merges within the interior of a flat, uncovered still-water body
-                        // (see GreedyEligibility.isGreedyWaterSource + isFlatWaterSurface) — vanilla
-                        // renders a sloped, per-corner-averaged surface everywhere else, which this
-                        // mod's flat GreedyQuad rectangles can't represent. The bottom face is always
-                        // an exact flat square regardless of the top surface's slope, so it skips the
-                        // check; every other face (including the sides, whose top edge follows the
-                        // same slope as the top face) needs it. Non-flat faces get a unique key so they
-                        // fall back to individual 1x1 quads — pixel-identical to un-merged vanilla
-                        // rendering, never a regression.
-                        boolean flat = face == Direction.DOWN
-                                || isFlatWaterSurface(world, worldX, worldY, worldZ, samplePos);
+                    if (isWater) {
+                        boolean flat;
+                        if (face == Direction.DOWN) {
+                            flat = true;
+                        } else {
+                            if (waterFlat == 0) {
+                                waterFlat = isFlatWaterSurface(cache, worldX, worldY, worldZ) ? (byte) 1 : (byte) -1;
+                            }
+                            flat = waterFlat == 1;
+                        }
                         mergeKey = flat ? 0 : (0x40000000 | idx);
                     } else {
                         // Aggressive ("absolute") greedy ignores the AO signature so same-block faces
@@ -132,19 +141,15 @@ public final class GreedyFaceVisibility {
 
     /**
      * True iff the 3x3 horizontal neighbourhood centered on (worldX, worldY, worldZ) is entirely
-     * uncovered still-water source blocks — the union of the four lattice corners vanilla's own
-     * per-corner height averaging touches for this block's top face. Checking the superset rather
-     * than each corner's exact 2x2 footprint is conservative: a handful of tiles that would actually
-     * render flat get misclassified as non-flat (and simply don't merge), which is acceptable —
-     * this check only ever removes merge opportunities, never approves an incorrect one.
+     * uncovered still-water source blocks. Routes through {@link GreedySectionCache} so adjacent
+     * water blocks share their 3x3x2 neighbourhood reads instead of hitting the world slice.
      */
     private static boolean isFlatWaterSurface(
-            BlockAndTintGetter world, int worldX, int worldY, int worldZ, BlockPos.MutableBlockPos scratch
+            GreedySectionCache cache, int worldX, int worldY, int worldZ
     ) {
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
-                scratch.set(worldX + dx, worldY, worldZ + dz);
-                BlockState neighborState = world.getBlockState(scratch);
+                BlockState neighborState = cache.state(worldX + dx, worldY, worldZ + dz);
                 if (!neighborState.is(Blocks.WATER)) {
                     return false;
                 }
@@ -152,8 +157,7 @@ public final class GreedyFaceVisibility {
                 if (!neighborFluid.isSource() || neighborFluid.getType() != Fluids.WATER) {
                     return false;
                 }
-                scratch.set(worldX + dx, worldY + 1, worldZ + dz);
-                if (world.getBlockState(scratch).getFluidState().getType() == Fluids.WATER) {
+                if (cache.state(worldX + dx, worldY + 1, worldZ + dz).getFluidState().getType() == Fluids.WATER) {
                     return false;
                 }
             }

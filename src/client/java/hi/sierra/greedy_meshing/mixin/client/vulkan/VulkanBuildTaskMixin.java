@@ -51,7 +51,7 @@ import net.fabricmc.fabric.api.client.render.fluid.v1.FluidRenderHandlerRegistry
 import hi.sierra.greedy_meshing.GreedyEligibility;
 import hi.sierra.greedy_meshing.GreedyMesher;
 import hi.sierra.greedy_meshing.client.GreedyDebugStore;
-import hi.sierra.greedy_meshing.client.GreedyEmissiveSupport;
+import hi.sierra.greedy_meshing.client.GreedyFaceLayerCache;
 import hi.sierra.greedy_meshing.client.GreedyFaceVisibility;
 import hi.sierra.greedy_meshing.client.GreedyLighting;
 import hi.sierra.greedy_meshing.client.GreedyPerformanceStats;
@@ -126,10 +126,8 @@ public abstract class VulkanBuildTaskMixin {
         if (section == null) {
             return;
         }
-        BlockPos origin = new BlockPos(section.xOffset(), section.yOffset(), section.zOffset());
-        work.sectionOrigin(origin);
-        work.sectionKey(SectionPos.asLong(origin.getX() >> 4, origin.getY() >> 4, origin.getZ() >> 4));
-        GreedyMesher.clearFaceMaskArray(GREEDY_MESHING$VISIBLE.get());
+        int ox = section.xOffset(), oy = section.yOffset(), oz = section.zOffset();
+        work.setOrigin(ox, oy, oz, SectionPos.asLong(ox >> 4, oy >> 4, oz >> 4));
     }
 
     @Inject(method = "compile", at = @At("RETURN"))
@@ -138,7 +136,7 @@ public abstract class VulkanBuildTaskMixin {
             CallbackInfoReturnable<?> cir
     ) {
         GreedySectionCache.forThread().end();
-        GREEDY_MESHING$STATE.remove();
+        GREEDY_MESHING$STATE.get().release();
     }
 
     /**
@@ -165,28 +163,33 @@ public abstract class VulkanBuildTaskMixin {
         }
 
         BlockAndTintGetter world = work.world();
-        BlockPos origin = work.sectionOrigin();
-        if (world == null || origin == null
-                || !GreedyEligibility.isGreedyOpaqueCube(state, world, worldPos)
-                || !GreedySpriteSupport.supportsGreedySpriteSizes(state)) {
+        if (world == null || !work.hasOrigin() || !greedyMeshing$isEligible(work, state, world, worldPos)) {
             renderer.renderBlock(state, worldPos, pos);
             return;
         }
 
-        int localX = worldPos.getX() - origin.getX();
-        int localY = worldPos.getY() - origin.getY();
-        int localZ = worldPos.getZ() - origin.getZ();
+        int localX = worldPos.getX() - work.baseX();
+        int localY = worldPos.getY() - work.baseY();
+        int localZ = worldPos.getZ() - work.baseZ();
         if (localX < 0 || localX >= 16 || localY < 0 || localY >= 16 || localZ < 0 || localZ >= 16) {
             renderer.renderBlock(state, worldPos, pos);
             return;
         }
 
-        int idx = GreedyMesher.index(localX, localY, localZ);
-        if (work.sectionStates()[idx] == null) {
-            work.incrementEligibleCount();
+        work.addEligible(GreedyMesher.index(localX, localY, localZ), state);
+    }
+
+    @Unique
+    private static boolean greedyMeshing$isEligible(
+            GreedyVulkanWorkState work, BlockState state, BlockAndTintGetter world, BlockPos worldPos
+    ) {
+        if (work.hasVerdictFor(state)) {
+            return work.lastVerdictFor(state);
         }
-        work.sectionStates()[idx] = state;
-        // Eligible cube captured: SKIP VulkanMod's per-block render — the merged quad replaces it.
+        boolean verdict = GreedyEligibility.isGreedyOpaqueCube(state, world, worldPos)
+                && GreedySpriteSupport.supportsGreedySpriteSizes(state);
+        work.rememberVerdict(state, verdict);
+        return verdict;
     }
 
     // Water's fluid quads are emitted through builderResources.fluidRenderer.renderLiquid(...), a
@@ -227,25 +230,20 @@ public abstract class VulkanBuildTaskMixin {
         }
 
         BlockAndTintGetter world = work.world();
-        BlockPos origin = work.sectionOrigin();
-        if (world == null || origin == null || !GreedyEligibility.isGreedyWaterSource(state, world, pos)) {
+        if (world == null || !work.hasOrigin() || !GreedyEligibility.isGreedyWaterSource(state, world, pos)) {
             renderer.renderLiquid(state, fluidState, pos);
             return;
         }
 
-        int localX = pos.getX() - origin.getX();
-        int localY = pos.getY() - origin.getY();
-        int localZ = pos.getZ() - origin.getZ();
+        int localX = pos.getX() - work.baseX();
+        int localY = pos.getY() - work.baseY();
+        int localZ = pos.getZ() - work.baseZ();
         if (localX < 0 || localX >= 16 || localY < 0 || localY >= 16 || localZ < 0 || localZ >= 16) {
             renderer.renderLiquid(state, fluidState, pos);
             return;
         }
 
-        int idx = GreedyMesher.index(localX, localY, localZ);
-        if (work.sectionStates()[idx] == null) {
-            work.incrementEligibleCount();
-        }
-        work.sectionStates()[idx] = state;
+        work.addEligible(GreedyMesher.index(localX, localY, localZ), state);
     }
     //?}
 
@@ -287,24 +285,24 @@ public abstract class VulkanBuildTaskMixin {
         }
 
         BlockAndTintGetter world = work.world();
-        BlockPos origin = work.sectionOrigin();
-        if (work.eligibleCount() <= 0 || world == null || origin == null) {
+        if (work.eligibleCount() <= 0 || world == null || !work.hasOrigin()) {
             return;
         }
 
-        int baseX = origin.getX();
-        int baseY = origin.getY();
-        int baseZ = origin.getZ();
+        int baseX = work.baseX();
+        int baseY = work.baseY();
+        int baseZ = work.baseZ();
         long greedyBuildStartNanos = System.nanoTime();
         work.scratchLighting.applyDirectionalShade =
                 !GreedyRuntimeState.isInSableSubLevel(baseX >> 4, baseZ >> 4)
                     && !GreedyRuntimeState.isFlatLighting();
         BitSet[] visibleFaces = GREEDY_MESHING$VISIBLE.get();
-        long[][] mergeKeys = work.faceMergeKeys();
+        int[][] mergeKeys = work.faceMergeKeys();
         GreedySectionCache sectionCache = GreedySectionCache.forThread();
         sectionCache.begin(world, baseX, baseY, baseZ);
         work.scratchLighting.cache = sectionCache;
-        GreedyFaceVisibility.populate(world, sectionCache, work.sectionStates(), visibleFaces, mergeKeys, baseX, baseY, baseZ, null, 0);
+        GreedyFaceVisibility.populate(world, sectionCache, work.sectionStates(), visibleFaces, mergeKeys,
+                baseX, baseY, baseZ, work.eligibleIndices(), work.eligibleCount());
         List<GreedyMesher.GreedyQuad> merged = GreedyMesher.meshWithKeys(
                 work.sectionStates(), visibleFaces, mergeKeys
         );
@@ -312,12 +310,10 @@ public abstract class VulkanBuildTaskMixin {
             return;
         }
 
-        // SOLID / TRANSLUCENT layer — but VulkanMod compacts render types (e.g. SOLID -> CUTOUT_MIPPED)
-        // and only *begins/uploads* the compacted buffers. Writing to the raw builder would land in a
-        // buffer that's never begun or uploaded (=> vertices silently lost). Apply VulkanMod's own
-        // remapping, exactly as its emit path does, to hit the buffer that actually gets drawn.
         TerrainBuilder solid = builderResources.builderPack.builder(TerrainRenderType.getRemapped(TerrainRenderType.SOLID));
         TerrainBuilder translucent = builderResources.builderPack.builder(TerrainRenderType.getRemapped(TerrainRenderType.TRANSLUCENT));
+        boolean backFaceCulling = net.vulkanmod.Initializer.CONFIG != null
+                && net.vulkanmod.Initializer.CONFIG.backFaceCulling;
 
         boolean captureDebug = work.captureDebug();
         List<GreedyDebugStore.DebugQuad> debugQuads = captureDebug ? new ArrayList<>(merged.size()) : List.of();
@@ -325,32 +321,44 @@ public abstract class VulkanBuildTaskMixin {
         int emittedQuads = 0;
         int vanillaEquivalent = 0;
         for (GreedyMesher.GreedyQuad quad : merged) {
-            List<FaceAppearance> layers = greedyMeshing$resolveFaceLayers(quad.state(), quad.face());
+            List<GreedyFaceLayerCache.FaceAppearance> layers = GreedyFaceLayerCache.resolve(quad.state(), quad.face());
             int blockFaces = quad.width() * quad.height();
-            TerrainBuilder builder = quad.state().is(Blocks.WATER) ? translucent : solid;
-            for (FaceAppearance layer : layers) {
-                if (GreedySpriteSupport.supportsMergedShaderSprite(layer.sprite())) {
-                    emittedQuads += emitMergedQuad(builder, quad,
+            boolean isWater = quad.state().is(Blocks.WATER);
+            TerrainBuilder builder = isWater ? translucent : solid;
+            QuadFacing facing = (!isWater && backFaceCulling)
+                    ? QuadFacing.fromDirection(quad.face())
+                    : QuadFacing.UNDEFINED;
+            float top = GreedyLighting.waterSurfaceTop(world, sectionCache, quad.state(),
+                    baseX + quad.x(), baseY + quad.y(), baseZ + quad.z(), work.scratchTintPos);
+            for (GreedyFaceLayerCache.FaceAppearance layer : layers) {
+                if (layer.supportsMergedShader()) {
+                    emittedQuads += emitMergedQuad(builder, facing, quad, top,
                             layer.sprite().getU0(), layer.sprite().getU1(),
                             layer.sprite().getV0(), layer.sprite().getV1(),
                             layer.tinted(), layer.tintIndex(), world, baseX, baseY, baseZ, work,
-                            layer.sprite().contents().width(), visibleFaces[quad.face().ordinal()]);
+                            layer.spriteWidth(), visibleFaces[quad.face().ordinal()]);
                 } else {
-                    emittedQuads += emitVulkanTiledQuad(builder, quad,
+                    emittedQuads += emitVulkanTiledQuad(builder, facing, quad, top,
                             layer.sprite().getU0(), layer.sprite().getU1(),
                             layer.sprite().getV0(), layer.sprite().getV1(),
                             layer.tinted(), layer.tintIndex(), world, baseX, baseY, baseZ, work, false);
                 }
-                TextureAtlasSprite emissive = GreedyEmissiveSupport.find(layer.sprite());
+                TextureAtlasSprite emissive = layer.emissive();
                 if (emissive != null) {
-                    emittedQuads += emitVulkanTiledQuad(builder, quad,
-                            emissive.getU0(), emissive.getU1(), emissive.getV0(), emissive.getV1(),
-                            false, -1, world, baseX, baseY, baseZ, work, true);
+                    if (layer.emissiveSupportsMergedShader()) {
+                        emittedQuads += emitMergedVulkanEmissiveQuad(builder, facing, quad, top,
+                                emissive.getU0(), emissive.getU1(), emissive.getV0(), emissive.getV1(),
+                                emissive.contents().width(), work);
+                    } else {
+                        emittedQuads += emitVulkanTiledQuad(builder, facing, quad, top,
+                                emissive.getU0(), emissive.getU1(), emissive.getV0(), emissive.getV1(),
+                                false, -1, world, baseX, baseY, baseZ, work, true);
+                    }
                 }
                 vanillaEquivalent += blockFaces;
             }
             if (captureDebug) {
-                debugQuads.add(greedyMeshing$toDebugQuad(quad, baseX, baseY, baseZ, world, work.scratchTintPos));
+                debugQuads.add(greedyMeshing$toDebugQuad(quad, top, baseX, baseY, baseZ));
             }
         }
         GreedyPerformanceStats.onGreedySectionBuilt(work.eligibleCount(), merged.size(), emittedQuads, vanillaEquivalent);
@@ -361,111 +369,6 @@ public abstract class VulkanBuildTaskMixin {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Face-layer resolution (sprite + tint per block face). Ported from the Sodium/vanilla paths.
-    // ------------------------------------------------------------------
-
-    @Unique
-    private static List<FaceAppearance> greedyMeshing$resolveFaceLayers(BlockState state, Direction face) {
-        if (state.is(Blocks.WATER)) {
-            return greedyMeshing$resolveWaterFaceLayers(state);
-        }
-        //? if UNOBFUSCATED {
-        /*BlockStateModel model = Minecraft.getInstance().getModelManager().getBlockStateModelSet().get(state);
-        RandomSource random = RandomSource.create(0L);
-        List<BlockStateModelPart> parts = new ArrayList<>();
-        model.collectParts(random, parts);
-        List<FaceAppearance> layers = new ArrayList<>();
-        for (BlockStateModelPart part : parts) {
-            for (BakedQuad quad : part.getQuads(face)) {
-                layers.add(new FaceAppearance(quad.materialInfo().sprite(), quad.materialInfo().isTinted(), quad.materialInfo().tintIndex()));
-            }
-        }
-        for (BlockStateModelPart part : parts) {
-            for (BakedQuad quad : part.getQuads(null)) {
-                if (quad.direction() == face) {
-                    layers.add(new FaceAppearance(quad.materialInfo().sprite(), quad.materialInfo().isTinted(), quad.materialInfo().tintIndex()));
-                }
-            }
-        }
-        if (layers.isEmpty()) {
-            layers.add(new FaceAppearance(model.particleMaterial().sprite(), false, -1));
-        }
-        *///?} else if >=1.21.5 {
-        /*BlockStateModel model = Minecraft.getInstance().getBlockRenderer().getBlockModel(state);
-        RandomSource random = RandomSource.create(0L);
-        List<BlockModelPart> parts = model.collectParts(random);
-        List<FaceAppearance> layers = new ArrayList<>();
-        for (BlockModelPart part : parts) {
-            for (BakedQuad quad : part.getQuads(face)) {
-                layers.add(new FaceAppearance(quad.sprite(), quad.isTinted(), quad.tintIndex()));
-            }
-        }
-        for (BlockModelPart part : parts) {
-            for (BakedQuad quad : part.getQuads(null)) {
-                if (quad.direction() == face) {
-                    layers.add(new FaceAppearance(quad.sprite(), quad.isTinted(), quad.tintIndex()));
-                }
-            }
-        }
-        if (layers.isEmpty()) {
-            layers.add(new FaceAppearance(model.particleIcon(), false, -1));
-        }
-        *///?} else {
-        BakedModel model = Minecraft.getInstance().getBlockRenderer().getBlockModel(state);
-        RandomSource random = RandomSource.create(0L);
-        List<FaceAppearance> layers = new ArrayList<>();
-        for (BakedQuad quad : model.getQuads(state, face, random)) {
-            layers.add(new FaceAppearance(quad.getSprite(), quad.isTinted(), quad.getTintIndex()));
-        }
-        for (BakedQuad quad : model.getQuads(state, null, random)) {
-            if (quad.getDirection() == face) {
-                layers.add(new FaceAppearance(quad.getSprite(), quad.isTinted(), quad.getTintIndex()));
-            }
-        }
-        if (layers.isEmpty()) {
-            layers.add(new FaceAppearance(model.getParticleIcon(), false, -1));
-        }
-        //?}
-        return layers;
-    }
-
-    /**
-     * Water's BlockState.getRenderShape() is INVISIBLE, so it has no real baked model — the
-     * generic greedyMeshing$resolveFaceLayers path above (which looks up a baked model) doesn't
-     * apply. Resolve the still-water sprite via Fabric's fluid-rendering API instead; the world
-     * position doesn't matter here (Fabric's default water handler ignores it when picking the
-     * sprite), only the FluidState, so this is safe to cache per-BlockState like the opaque path.
-     */
-    @Unique
-    private static List<FaceAppearance> greedyMeshing$resolveWaterFaceLayers(BlockState state) {
-        //? if UNOBFUSCATED {
-        /*// Not yet wired up on this branch — see GreedyEligibility.isGreedyWaterSource, which
-        // always returns false here, so this is unreachable rather than a behavior change.
-        return List.of();
-        *///?} else {
-        // Fabric API registers a default handler for vanilla water unconditionally on init, so this
-        // is never actually null in practice — GreedyEligibility.isGreedyWaterSource already gates
-        // out anything that isn't plain Blocks.WATER before this is ever called.
-        FluidRenderHandler handler = FluidRenderHandlerRegistry.INSTANCE.get(Fluids.WATER);
-        if (handler == null) {
-            return List.of();
-        }
-        TextureAtlasSprite sprite = handler.getFluidSprites(null, null, state.getFluidState())[0];
-        return List.of(new FaceAppearance(sprite, true, -1));
-        //?}
-    }
-
-    // ------------------------------------------------------------------
-    // Face visibility + AO merge keys. Mirrors the Sodium path.
-    // ------------------------------------------------------------------
-
-    // ------------------------------------------------------------------
-    // Merged emit: one quad per greedy run (UV = sprite centre, face id in colour alpha). The shader
-    // (VulkanShaderMixin) re-tiles the UV per block. Large runs are split into LIGHT_STEP-sized
-    // sub-quads only so AO/lighting stays smooth — each sub-quad still spans many blocks.
-    // ------------------------------------------------------------------
-
     /** Max sub-quad size for lighting subdivision (blocks). */
     @Unique
     private static final int GREEDY_MESHING$LIGHT_STEP = 4;
@@ -473,16 +376,15 @@ public abstract class VulkanBuildTaskMixin {
     /** Emits one ordinary Vulkan terrain quad per block tile, preserving arbitrary sprite UVs. */
     @Unique
     private static int emitVulkanTiledQuad(
-            TerrainBuilder builder, GreedyMesher.GreedyQuad quad,
+            TerrainBuilder builder, QuadFacing facing, GreedyMesher.GreedyQuad quad, float top,
             float u0, float u1, float v0, float v1,
             boolean applyTint, int tintIndex, BlockAndTintGetter world,
             int baseX, int baseY, int baseZ,
             GreedyVulkanWorkState work, boolean fullbright
     ) {
-        TerrainBufferBuilder consumer = builder.getBufferBuilder(QuadFacing.UNDEFINED.ordinal());
+        TerrainBufferBuilder consumer = builder.getBufferBuilder(facing.ordinal());
         float[] c = work.scratchCorners;
-        float top = greedyMeshing$waterSurfaceTop(world, quad, baseX, baseY, baseZ, work.scratchTintPos);
-        fillCorners(c, quad, top);
+        fillCorners(c, quad.face(), quad.x(), quad.y(), quad.z(), quad.width(), quad.height(), top);
         boolean flipV = quad.face().getAxis().isHorizontal();
         float tv0 = flipV ? v1 : v0, tv1 = flipV ? v0 : v1;
         BlockColors colors = applyTint ? Minecraft.getInstance().getBlockColors() : null;
@@ -504,7 +406,7 @@ public abstract class VulkanBuildTaskMixin {
                 } else {
                     GreedyLighting.computeTileLighting(world, quad.state(), quad.face(), wx, wy, wz, work.scratchLighting);
                 }
-                int tint = applyTint ? tintColorForTile(quad.state(), world, wx, wy, wz, work.scratchTintPos, colors, tintIndex) : 0xFFFFFF;
+                int tint = applyTint ? GreedyLighting.tintColorForTile(quad.state(), world, wx, wy, wz, work.scratchTintPos, colors, tintIndex) : 0xFFFFFF;
                 float tr = ((tint >> 16) & 0xFF) / 255.0f;
                 float tg = ((tint >> 8) & 0xFF) / 255.0f;
                 float tb = (tint & 0xFF) / 255.0f;
@@ -542,7 +444,7 @@ public abstract class VulkanBuildTaskMixin {
 
     @Unique
     private static int emitMergedQuad(
-            TerrainBuilder builder, GreedyMesher.GreedyQuad quad,
+            TerrainBuilder builder, QuadFacing facing, GreedyMesher.GreedyQuad quad, float top,
             float u0, float u1, float v0, float v1,
             boolean applyTint, int tintIndex, BlockAndTintGetter world,
             int baseX, int baseY, int baseZ,
@@ -550,36 +452,57 @@ public abstract class VulkanBuildTaskMixin {
             int spriteSize,
             BitSet visible
     ) {
-        // Bucket choice mirrors VulkanMod's draw path, not its build path. The opaque draw reads:
-        //   - back-face culling OFF -> ONLY the UNDEFINED bucket (facing index 6),
-        //   - back-face culling ON  -> the directional buckets selected by getMask(), which ALWAYS
-        //                              includes the UNDEFINED bit (it's getMask's seed value).
-        // So the UNDEFINED bucket is drawn in BOTH modes, while a directional bucket is drawn only
-        // when culling is on AND the camera is on the right side. Emitting merged quads into the
-        // directional buckets therefore made them vanish whenever culling was off. Routing every
-        // merged quad through UNDEFINED makes it render in both modes — the same bucket VulkanMod
-        // itself uses for opaque geometry when culling is disabled. (Our quads are pre-merged spans;
-        // we don't want per-facing back-face culling on them anyway.)
-        TerrainBufferBuilder consumer = builder.getBufferBuilder(QuadFacing.UNDEFINED.ordinal());
+        TerrainBufferBuilder consumer = builder.getBufferBuilder(facing.ordinal());
 
         int W = quad.width(), H = quad.height();
         if (W == 1 && H == 1) {
-            emitVulkanSubQuad(consumer, quad, 0, 0, 1, 1, W, H, u0, u1, v0, v1,
+            emitVulkanSubQuad(consumer, quad, top, 0, 0, 1, 1, W, H, u0, u1, v0, v1,
                     applyTint, tintIndex, world, baseX, baseY, baseZ, work, spriteSize, 0);
             return 1;
         }
         int skirtMask = greedyMeshing$computeSkirtMask(visible, quad.face(), quad.x(), quad.y(), quad.z(), W, H);
+        BlockColors blockColors = applyTint ? Minecraft.getInstance().getBlockColors() : null;
+        if (GreedyLighting.isUniformQuad(world, quad, baseX, baseY, baseZ, GREEDY_MESHING$LIGHT_STEP,
+                applyTint, tintIndex, blockColors, work.scratchTintPos, work.scratchLighting)) {
+            emitVulkanSubQuad(consumer, quad, top, 0, 0, W, H, W, H, u0, u1, v0, v1,
+                    applyTint, tintIndex, world, baseX, baseY, baseZ, work, spriteSize, skirtMask);
+            return 1;
+        }
         int count = 0;
         for (int sv = 0; sv < H; sv += GREEDY_MESHING$LIGHT_STEP) {
             int sh = Math.min(GREEDY_MESHING$LIGHT_STEP, H - sv);
             for (int su = 0; su < W; su += GREEDY_MESHING$LIGHT_STEP) {
                 int sw = Math.min(GREEDY_MESHING$LIGHT_STEP, W - su);
-                emitVulkanSubQuad(consumer, quad, su, sv, sw, sh, W, H, u0, u1, v0, v1,
+                emitVulkanSubQuad(consumer, quad, top, su, sv, sw, sh, W, H, u0, u1, v0, v1,
                         applyTint, tintIndex, world, baseX, baseY, baseZ, work, spriteSize, skirtMask);
                 count++;
             }
         }
         return count;
+    }
+
+    @Unique
+    private static int emitMergedVulkanEmissiveQuad(
+            TerrainBuilder builder, QuadFacing facing, GreedyMesher.GreedyQuad quad, float top,
+            float u0, float u1, float v0, float v1,
+            int spriteSize, GreedyVulkanWorkState work
+    ) {
+        TerrainBufferBuilder consumer = builder.getBufferBuilder(facing.ordinal());
+        Direction face = quad.face();
+        float[] c = work.scratchCorners;
+        fillCorners(c, face, quad.x(), quad.y(), quad.z(), quad.width(), quad.height(), top);
+        float ox = face.getStepX() * 0.05f, oy = face.getStepY() * 0.05f, oz = face.getStepZ() * 0.05f;
+        boolean flipV = face.getAxis().isHorizontal();
+        float vv0 = flipV ? v1 : v0, vv1 = flipV ? v0 : v1;
+        float cu = (u0 + u1) * 0.5f, cv = (vv0 + vv1) * 0.5f;
+        int argb = ((int) (GreedySpriteSupport.mergedFaceAlpha(face, spriteSize) * 255.0f) << 24) | 0x00FFFFFF;
+        int rgba = ColorUtil.ARGB.toRGBA(argb);
+        consumer.ensureCapacity();
+        for (int i = 0; i < 4; i++) {
+            int ci = i * 3;
+            consumer.vertex(c[ci] + ox, c[ci + 1] + oy, c[ci + 2] + oz, rgba, cu, cv, 0xF000F0, 0);
+        }
+        return 1;
     }
 
     /**
@@ -678,7 +601,7 @@ public abstract class VulkanBuildTaskMixin {
 
     @Unique
     private static void emitVulkanSubQuad(
-            TerrainBufferBuilder consumer, GreedyMesher.GreedyQuad quad,
+            TerrainBufferBuilder consumer, GreedyMesher.GreedyQuad quad, float top,
             int offU, int offV, int subW, int subH, int fullW, int fullH,
             float u0, float u1, float v0, float v1,
             boolean applyTint, int tintIndex, BlockAndTintGetter world,
@@ -696,13 +619,11 @@ public abstract class VulkanBuildTaskMixin {
             case DOWN, UP     -> { sx = qx + offU; sy = qy; sz = qz + offV; }
             default -> { sx = qx; sy = qy; sz = qz; }
         }
-        GreedyMesher.GreedyQuad sub = new GreedyMesher.GreedyQuad(face, sx, sy, sz, subW, subH, quad.state());
 
         float[] c = work.scratchCorners;
         BlockPos.MutableBlockPos tintPos = work.scratchTintPos;
-        float top = greedyMeshing$waterSurfaceTop(world, sub, baseX, baseY, baseZ, tintPos);
-        fillCorners(c, sub, top);
-        boolean fullAO = offU == 0 && offV == 0 && subW == fullW && subH == fullH;
+        fillCorners(c, face, sx, sy, sz, subW, subH, top);
+        boolean fullAO = subW == 1 && subH == 1 && fullW == 1 && fullH == 1;
         if (!fullAO && GreedyRuntimeState.requiresCrackSafeSubdivision()) {
             greedyMeshing$skirtCorners(c, face,
                     offU == 0 && (skirtMask & 1) != 0,
@@ -714,33 +635,22 @@ public abstract class VulkanBuildTaskMixin {
         BlockColors blockColors = applyTint ? Minecraft.getInstance().getBlockColors() : null;
         GreedyLighting.Scratch lighting = work.scratchLighting;
         int[][] cb = work.scratchCornerBlocks;
-        cornerBlockPositionsInto(sub, baseX, baseY, baseZ, cb);
+        cornerBlockPositionsInto(face, sx, sy, sz, subW, subH, baseX, baseY, baseZ, cb);
         float[] brightness = work.scratchBrightness;
         int[] lightmap = work.scratchLightmap;
         float[] tintR = work.scratchTintR, tintG = work.scratchTintG, tintB = work.scratchTintB;
 
-        for (int i = 0; i < 4; i++) {
-            GreedyLighting.computeTileLighting(world, quad.state(), face, cb[i][0], cb[i][1], cb[i][2], lighting);
-            brightness[i] = lighting.brightness[i];
-            lightmap[i] = lighting.lightmap[i];
-            int tint = applyTint ? tintColorForTile(quad.state(), world, cb[i][0], cb[i][1], cb[i][2], tintPos, blockColors, tintIndex) : 0xFFFFFF;
-            tintR[i] = ((tint >> 16) & 0xFF) / 255.0f;
-            tintG[i] = ((tint >> 8) & 0xFF) / 255.0f;
-            tintB[i] = (tint & 0xFF) / 255.0f;
-        }
+        GreedyLighting.computeSubQuadLightingAndTint(
+                world, quad.state(), face, subW, subH, cb,
+                applyTint, tintIndex, blockColors, tintPos, lighting,
+                brightness, lightmap, tintR, tintG, tintB
+        );
 
         // UV = sprite centre; the shader reconstructs per-block UVs from fract(position) + this centre.
         boolean flipV = face.getAxis().isHorizontal();
         float vv0 = flipV ? v1 : v0, vv1 = flipV ? v0 : v1;
         float cu = (u0 + u1) * 0.5f, cv = (vv0 + vv1) * 0.5f;
-        // Face id 246..251 in the ARGB alpha byte (toRGBA preserves alpha, so the shader still reads
-        // it as Color.a). VulkanMod's own bufferQuad iterates vertices in natural order, so no winding
-        // flip. Colour is ARGB built here then converted with VulkanMod's own ColorUtil.ARGB.toRGBA,
-        // exactly as bufferQuad does — passing raw ARGB swaps the R/B channels.
         int aByte = (int) (GreedySpriteSupport.mergedFaceAlpha(face, spriteSize) * 255.0f) << 24;
-        // Grow the buffer before writing — VulkanMod's own bufferQuad calls ensureCapacity() per quad.
-        // Without it, appending past the capacity VulkanMod sized for its own geometry overflows into
-        // adjacent section memory (=> other chunks duplicated/cut off at the wrong location).
         consumer.ensureCapacity();
         for (int i = 0; i < 4; i++) {
             int ci = i * 3;
@@ -749,20 +659,17 @@ public abstract class VulkanBuildTaskMixin {
                     | ((int) (br * tintR[i] * 255.0f) << 16)
                     | ((int) (br * tintG[i] * 255.0f) << 8)
                     | (int) (br * tintB[i] * 255.0f);
-            // No normal element in VulkanMod's compressed terrain format; vertex(...) advances internally.
             consumer.vertex(c[ci], c[ci + 1], c[ci + 2], ColorUtil.ARGB.toRGBA(argb), cu, cv, lightmap[i], 0);
         }
     }
 
     /** World-space block position of each of the 4 corners (matches Sodium path corner ordering). */
     @Unique
-    private static void cornerBlockPositionsInto(GreedyMesher.GreedyQuad quad, int baseX, int baseY, int baseZ, int[][] cb) {
-        int x = baseX + quad.x();
-        int y = baseY + quad.y();
-        int z = baseZ + quad.z();
-        int w = quad.width();
-        int h = quad.height();
-        switch (quad.face()) {
+    private static void cornerBlockPositionsInto(Direction face, int qx, int qy, int qz, int w, int h, int baseX, int baseY, int baseZ, int[][] cb) {
+        int x = baseX + qx;
+        int y = baseY + qy;
+        int z = baseZ + qz;
+        switch (face) {
             case NORTH -> {
                 cb[0][0]=x+w-1; cb[0][1]=y;     cb[0][2]=z;
                 cb[1][0]=x;     cb[1][1]=y;     cb[1][2]=z;
@@ -802,46 +709,14 @@ public abstract class VulkanBuildTaskMixin {
         }
     }
 
-    @Unique
-    private static int tintColorForTile(
-            BlockState state, BlockAndTintGetter world,
-            int worldX, int worldY, int worldZ,
-            BlockPos.MutableBlockPos samplePos, BlockColors blockColors, int tintIndex
-    ) {
-        samplePos.set(worldX, worldY, worldZ);
-        if (state.is(Blocks.WATER)) {
-            //? if UNOBFUSCATED {
-            /*// Not yet wired up on this branch — see GreedyEligibility.isGreedyWaterSource, which
-            // always returns false here, so this is unreachable rather than a behavior change.
-            return 0xFFFFFF;
-            *///?} else {
-            // Water's biome tint is applied by the fluid renderer directly (BiomeColors.getAverageWaterColor),
-            // not through the generic BlockColors registry the rest of this method uses.
-            FluidRenderHandler handler = FluidRenderHandlerRegistry.INSTANCE.get(Fluids.WATER);
-            return handler != null ? handler.getFluidColor(world, samplePos, state.getFluidState()) : 0xFFFFFF;
-            //?}
-        }
-        //? if UNOBFUSCATED {
-        /*// A model can carry a tintindex the block has no tint source for (resource-pack models,
-        // issue #21); the legacy getColor path reports that as -1, so treat null the same way.
-        var tintSource = blockColors.getTintSource(state, tintIndex);
-        int tint = tintSource == null ? -1 : tintSource.colorInWorld(state, world, samplePos);
-        *///?} else {
-        int tint = blockColors.getColor(state, world, samplePos, tintIndex);
-        //?}
-        return tint == -1 ? 0xFFFFFF : tint;
-    }
-
     /** World-space outline of a whole merged quad (not the lighting-subdivided sub-quads) for the
      *  wireframe overlay. Uses the same corner layout as the emit path so the outline matches. */
     @Unique
     private static GreedyDebugStore.DebugQuad greedyMeshing$toDebugQuad(
-            GreedyMesher.GreedyQuad quad, int baseX, int baseY, int baseZ,
-            BlockAndTintGetter world, BlockPos.MutableBlockPos scratch
+            GreedyMesher.GreedyQuad quad, float top, int baseX, int baseY, int baseZ
     ) {
         float[] c = new float[12];
-        float top = greedyMeshing$waterSurfaceTop(world, quad, baseX, baseY, baseZ, scratch);
-        fillCorners(c, quad, top);
+        fillCorners(c, quad.face(), quad.x(), quad.y(), quad.z(), quad.width(), quad.height(), top);
         return new GreedyDebugStore.DebugQuad(
                 c[0] + baseX, c[1] + baseY, c[2] + baseZ,
                 c[3] + baseX, c[4] + baseY, c[5] + baseZ,
@@ -850,45 +725,17 @@ public abstract class VulkanBuildTaskMixin {
         );
     }
 
-    /**
-     * The height of a water quad's top edge: a full block (1.0) for every non-water quad AND for
-     * water that has more water directly above it (an internal boundary, not a real surface — vanilla
-     * renders these at full height too, see LiquidBlockRenderer.getHeight's "covered" branch). Only a
-     * water block genuinely exposed to something other than water above uses its own (usually ~0.889)
-     * exposed-surface height. Must be checked per quad, NOT inferred from `state.is(Blocks.WATER)`
-     * alone — a submerged water block still has BlockState water/LEVEL=0 like a surface block, so
-     * blindly shrinking every water quad left a ~0.11-block gap at every internal layer boundary in
-     * water deeper than 1 block (issue: merged water quads left gaps in multi-layer-deep water).
-     */
     @Unique
-    private static float greedyMeshing$waterSurfaceTop(
-            BlockAndTintGetter world, GreedyMesher.GreedyQuad quad, int baseX, int baseY, int baseZ,
-            BlockPos.MutableBlockPos scratch
-    ) {
-        if (!quad.state().is(Blocks.WATER)) {
-            return 1.0f;
-        }
-        scratch.set(baseX + quad.x(), baseY + quad.y() + 1, baseZ + quad.z());
-        if (world.getBlockState(scratch).getFluidState().getType() == Fluids.WATER) {
-            return 1.0f;
-        }
-        return quad.state().getFluidState().getOwnHeight();
-    }
-
-    @Unique
-    private static void fillCorners(float[] out, GreedyMesher.GreedyQuad quad, float top) {
-        float x0 = quad.x(), y0 = quad.y(), z0 = quad.z();
-        switch (quad.face()) {
-            case NORTH -> { float x1 = x0 + quad.width(), y1 = y0 + quad.height() - 1 + top; out[0]=x1; out[1]=y0; out[2]=z0; out[3]=x0; out[4]=y0; out[5]=z0; out[6]=x0; out[7]=y1; out[8]=z0; out[9]=x1; out[10]=y1; out[11]=z0; }
-            case SOUTH -> { float x1 = x0 + quad.width(), y1 = y0 + quad.height() - 1 + top, z1 = z0 + 1; out[0]=x0; out[1]=y0; out[2]=z1; out[3]=x1; out[4]=y0; out[5]=z1; out[6]=x1; out[7]=y1; out[8]=z1; out[9]=x0; out[10]=y1; out[11]=z1; }
-            case WEST -> { float y1 = y0 + quad.height() - 1 + top, z1 = z0 + quad.width(); out[0]=x0; out[1]=y0; out[2]=z0; out[3]=x0; out[4]=y0; out[5]=z1; out[6]=x0; out[7]=y1; out[8]=z1; out[9]=x0; out[10]=y1; out[11]=z0; }
-            case EAST -> { float x1 = x0 + 1, y1 = y0 + quad.height() - 1 + top, z1 = z0 + quad.width(); out[0]=x1; out[1]=y0; out[2]=z1; out[3]=x1; out[4]=y0; out[5]=z0; out[6]=x1; out[7]=y1; out[8]=z0; out[9]=x1; out[10]=y1; out[11]=z1; }
-            case DOWN -> { float x1 = x0 + quad.width(), z1 = z0 + quad.height(); out[0]=x0; out[1]=y0; out[2]=z0; out[3]=x1; out[4]=y0; out[5]=z0; out[6]=x1; out[7]=y0; out[8]=z1; out[9]=x0; out[10]=y0; out[11]=z1; }
-            case UP -> { float x1 = x0 + quad.width(), y1 = y0 + top, z1 = z0 + quad.height(); out[0]=x0; out[1]=y1; out[2]=z1; out[3]=x1; out[4]=y1; out[5]=z1; out[6]=x1; out[7]=y1; out[8]=z0; out[9]=x0; out[10]=y1; out[11]=z0; }
+    private static void fillCorners(float[] out, Direction face, int qx, int qy, int qz, int w, int h, float top) {
+        float x0 = qx, y0 = qy, z0 = qz;
+        switch (face) {
+            case NORTH -> { float x1 = x0 + w, y1 = y0 + h - 1 + top; out[0]=x1; out[1]=y0; out[2]=z0; out[3]=x0; out[4]=y0; out[5]=z0; out[6]=x0; out[7]=y1; out[8]=z0; out[9]=x1; out[10]=y1; out[11]=z0; }
+            case SOUTH -> { float x1 = x0 + w, y1 = y0 + h - 1 + top, z1 = z0 + 1; out[0]=x0; out[1]=y0; out[2]=z1; out[3]=x1; out[4]=y0; out[5]=z1; out[6]=x1; out[7]=y1; out[8]=z1; out[9]=x0; out[10]=y1; out[11]=z1; }
+            case WEST -> { float y1 = y0 + h - 1 + top, z1 = z0 + w; out[0]=x0; out[1]=y0; out[2]=z0; out[3]=x0; out[4]=y0; out[5]=z1; out[6]=x0; out[7]=y1; out[8]=z1; out[9]=x0; out[10]=y1; out[11]=z0; }
+            case EAST -> { float x1 = x0 + 1, y1 = y0 + h - 1 + top, z1 = z0 + w; out[0]=x1; out[1]=y0; out[2]=z1; out[3]=x1; out[4]=y0; out[5]=z0; out[6]=x1; out[7]=y1; out[8]=z0; out[9]=x1; out[10]=y1; out[11]=z1; }
+            case DOWN -> { float x1 = x0 + w, z1 = z0 + h; out[0]=x0; out[1]=y0; out[2]=z0; out[3]=x1; out[4]=y0; out[5]=z0; out[6]=x1; out[7]=y0; out[8]=z1; out[9]=x0; out[10]=y0; out[11]=z1; }
+            case UP -> { float x1 = x0 + w, y1 = y0 + top, z1 = z0 + h; out[0]=x0; out[1]=y1; out[2]=z1; out[3]=x1; out[4]=y1; out[5]=z1; out[6]=x1; out[7]=y1; out[8]=z0; out[9]=x0; out[10]=y1; out[11]=z0; }
         }
     }
-
-    @Unique
-    private record FaceAppearance(TextureAtlasSprite sprite, boolean tinted, int tintIndex) {}
 }
 //?}

@@ -17,7 +17,7 @@ out float cylindricalVertexDistance;
 out vec4 vertexColor;
 out vec2 texCoord0;
 out vec3 blockPos;
-out float greedyFaceId;
+flat out int greedyFaceId;
 
 vec4 minecraft_sample_lightmap(sampler2D lightMap, ivec2 uv) {
     return texture(lightMap, clamp((uv / 256.0) + 0.5 / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)));
@@ -32,5 +32,5 @@ void main() {
     vertexColor = Color * minecraft_sample_lightmap(Sampler2, UV2);
     texCoord0 = UV0;
     blockPos = Position;
-    greedyFaceId = Color.a * 255.0;
+    greedyFaceId = int(round(Color.a * 255.0));
 }

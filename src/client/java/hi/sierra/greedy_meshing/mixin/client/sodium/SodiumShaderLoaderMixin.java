@@ -130,7 +130,7 @@ public abstract class SodiumShaderLoaderMixin {
         source = source.replace(
                 "void main() {",
                 greedyMeshing$varyingLayout(source, 0) + "out vec3 v_BlockPos;\n"
-                        + greedyMeshing$varyingLayout(source, 1) + "out float v_GreedyFaceId;\n\nvoid main() {"
+                        + greedyMeshing$varyingLayout(source, 1) + "flat out int v_GreedyFaceId;\n\nvoid main() {"
         );
 
         // Add assignments at the end of main()
@@ -140,11 +140,11 @@ public abstract class SodiumShaderLoaderMixin {
         // face marker in its alpha has to be cleared there as well (v_Color is handled in the fragment).
         String clearMarker = source.contains("v_ColorBase")
                 ? "#ifndef OIT_ALPHA_ONLY\n"
-                  + "    if (_gm_id > 233.5 && _gm_id < 251.5) v_ColorBase.a = 1.0;\n"
+                  + "    if (_gm_id >= 234 && _gm_id <= 251) v_ColorBase.a = 1.0;\n"
                   + "#endif\n"
                 : "";
         source = source.substring(0, lastBrace)
-                + "\n    float _gm_id = _vert_color.a * 255.0;\n"
+                + "\n    int _gm_id = int(round(_vert_color.a * 255.0));\n"
                 + "    v_BlockPos = _vert_position;\n"
                 + "    v_GreedyFaceId = _gm_id;\n"
                 + clearMarker
@@ -187,7 +187,7 @@ public abstract class SodiumShaderLoaderMixin {
         source = source.replace(
                 "void main() {",
                 greedyMeshing$varyingLayout(source, 0) + "in vec3 v_BlockPos;\n"
-                        + greedyMeshing$varyingLayout(source, 1) + "in float v_GreedyFaceId;\n\nvoid main() {"
+                        + greedyMeshing$varyingLayout(source, 1) + "flat in int v_GreedyFaceId;\n\nvoid main() {"
         );
 
         // 2. Replace v_TexCoord with _gm_TexCoord in main() body only
@@ -212,19 +212,23 @@ public abstract class SodiumShaderLoaderMixin {
         //    and writes to _gm_TexCoord which the rest of the shader now uses.
         String injection =
                 "\n    // ---- Greedy Meshing UV tiling ----\n"
-                + "    int _gm_faceId = int(round(v_GreedyFaceId));\n"
+                + "    int _gm_faceId = v_GreedyFaceId;\n"
                 + "    bool _gm_isGreedy = _gm_faceId >= 234 && _gm_faceId <= 251;\n"
                 + (hasVertexColor
                     ? "    vec4 _gm_VertexColor = v_Color;\n    if (_gm_isGreedy) _gm_VertexColor.a = 1.0;\n"
                     : "")
                 + "    vec2 _gm_TexCoord = v_TexCoord;\n"
+                + "    vec2 _gm_du = vec2(0.0);\n"
+                + "    vec2 _gm_dv = vec2(0.0);\n"
+                + "    vec2 _gm_texelScreenSize = vec2(0.0);\n"
                 + "    if (_gm_isGreedy) {\n"
                 + "        int _gm_spritePixels;\n"
                 + "        int _gm_face;\n"
-                + "        if (_gm_faceId >= 234 && _gm_faceId <= 239) { _gm_spritePixels = 64; _gm_face = _gm_faceId - 234; }\n"
-                + "        else if (_gm_faceId >= 240 && _gm_faceId <= 245) { _gm_spritePixels = 32; _gm_face = _gm_faceId - 240; }\n"
+                + "        if (_gm_faceId <= 239) { _gm_spritePixels = 64; _gm_face = _gm_faceId - 234; }\n"
+                + "        else if (_gm_faceId <= 245) { _gm_spritePixels = 32; _gm_face = _gm_faceId - 240; }\n"
                 + "        else { _gm_spritePixels = 16; _gm_face = _gm_faceId - 246; }\n"
-                + "        vec2 _gm_spriteSize = float(_gm_spritePixels) / vec2(textureSize(" + samplerName + ", 0));\n"
+                + "        vec2 _gm_pixelSize = 1.0 / vec2(textureSize(" + samplerName + ", 0));\n"
+                + "        vec2 _gm_spriteSize = float(_gm_spritePixels) * _gm_pixelSize;\n"
                 + "        vec2 _gm_spriteOrigin = v_TexCoord - _gm_spriteSize * 0.5;\n"
                 + "        vec2 _gm_local;\n"
                 + "        if      (_gm_face == 0) _gm_local = vec2(fract(v_BlockPos.x), 1.0 - fract(v_BlockPos.z));\n"
@@ -234,19 +238,8 @@ public abstract class SodiumShaderLoaderMixin {
                 + "        else if (_gm_face == 4) _gm_local = vec2(fract(v_BlockPos.z), 1.0 - fract(v_BlockPos.y));\n"
                 + "        else                    _gm_local = vec2(1.0 - fract(v_BlockPos.z), 1.0 - fract(v_BlockPos.y));\n"
                 + "        vec2 _gm_uv = _gm_spriteOrigin + _gm_local * _gm_spriteSize;\n"
-                + "        vec2 _gm_halfTexel = 0.5 / vec2(textureSize(" + samplerName + ", 0));\n"
+                + "        vec2 _gm_halfTexel = _gm_pixelSize * 0.5;\n"
                 + "        _gm_TexCoord = clamp(_gm_uv, _gm_spriteOrigin + _gm_halfTexel, _gm_spriteOrigin + _gm_spriteSize - _gm_halfTexel);\n"
-                + "    }\n"
-                + "    // Derive gradients from smooth block coordinates, not the fract() UV.\n"
-                + "    // The latter has a discontinuity at every block boundary and can make\n"
-                + "    // distant patterned textures choose unstable mip levels.\n"
-                + "    vec2 _gm_du = dFdx(v_TexCoord);\n"
-                + "    vec2 _gm_dv = dFdy(v_TexCoord);\n"
-                + "    vec2 _gm_texelScreenSize = sqrt(_gm_du * _gm_du + _gm_dv * _gm_dv);\n"
-                + "    if (_gm_isGreedy) {\n"
-                + "        int _gm_spritePixels = _gm_faceId >= 234 && _gm_faceId <= 239 ? 64 : (_gm_faceId >= 240 && _gm_faceId <= 245 ? 32 : 16);\n"
-                + "        vec2 _gm_spriteSize = float(_gm_spritePixels) / vec2(textureSize(" + samplerName + ", 0));\n"
-                + "        int _gm_face = _gm_faceId >= 234 && _gm_faceId <= 239 ? _gm_faceId - 234 : (_gm_faceId >= 240 && _gm_faceId <= 245 ? _gm_faceId - 240 : _gm_faceId - 246);\n"
                 + "        if (_gm_face <= 1) { _gm_du = dFdx(v_BlockPos.xz) * _gm_spriteSize; _gm_dv = dFdy(v_BlockPos.xz) * _gm_spriteSize; }\n"
                 + "        else if (_gm_face <= 3) { _gm_du = dFdx(v_BlockPos.xy) * _gm_spriteSize; _gm_dv = dFdy(v_BlockPos.xy) * _gm_spriteSize; }\n"
                 + "        else { _gm_du = dFdx(v_BlockPos.zy) * _gm_spriteSize; _gm_dv = dFdy(v_BlockPos.zy) * _gm_spriteSize; }\n"

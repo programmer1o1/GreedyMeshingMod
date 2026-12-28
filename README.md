@@ -60,6 +60,52 @@ Open the config screen via Mod Menu, or edit `config/greedy_meshing.json`:
 - **Debug Comparison** - Split-screen greedy vs vanilla view
 - **Mesh Opacity** - Wireframe overlay opacity
 
+## Benchmarking
+
+Run `/greedybench [rounds]` in-game (defaults to 5 rounds: 1 warmup + 4 measured) to measure per-section greedy build latency (`avg`, `p50`, `p95`, `p99`, `max`), wall-clock rebuild time, quad/vertex reduction, estimated VRAM saved, and settled FPS.
+
+- `/greedybench cancel` - Stop an active benchmark
+- `/greedybench copy` - Copy the last Markdown report to the clipboard
+- `/greedybench report` - Reprint the copy prompt for the last report
+
+Reports are automatically saved as both Markdown and JSON under `<gameDir>/greedy_meshing_bench/`.
+
+### Sample Benchmark Results (Minecraft 26.3, RD 16, macOS 10-core)
+
+Build time is the per-section average for each round, then the median across the measured rounds.
+
+| Scene | Backend | Mode | Build Time / Section | Quad Reduction | Saved Verts (est.) | Settled FPS |
+|---|---|---|---:|---:|---:|---:|
+| Test gallery (~924 sections) | Sodium (GL) | Default | 0.085 ms *(previous build: 0.207 to 0.242 ms)* | -96.1% (478k → 18.7k) | -1.84M (~56.1 MiB) | 193 FPS |
+| Test gallery (~922 sections) | Sodium (Vulkan) | Default | 0.078 and 0.362 ms (two runs) | -95.9% (478k → 19.5k) | -1.83M (~55.9 MiB) | 119 and 212 FPS |
+| Test gallery (~922 sections) | Sodium (Vulkan) | Aggressive | 0.116 ms | -97.7% (478k → 10.9k) | -1.87M (~57.0 MiB) | 196 FPS |
+| Test gallery (~338 sections) | Vanilla (Vulkan) | Default | 0.305 ms *(0.6.3: 0.518 ms)* | -91.0% (178k → 16.0k) | -646k (~19.7 MiB) | 297 FPS |
+| Survival world (~2,630 sections) | Sodium (GL) | Default | 0.246 ms | -20.9% (914k → 723k) | -744k (~22.7 MiB) | 79 FPS |
+| Survival world (~2,680 sections) | Sodium (GL) | Aggressive | 0.287 ms | -51.3% (933k → 455k) | -1.85M (~56.3 MiB) | 65 FPS |
+| Survival world (~2,620 sections) | Sodium (Vulkan) | Default | 1.665 ms | -20.9% (911k → 721k) | -738k (~22.5 MiB) | 101 FPS |
+| Survival world (~2,605 sections) | Sodium (Vulkan) | Aggressive | 0.911 ms | -51.3% (905k → 441k) | -1.83M (~55.9 MiB) | 99 FPS |
+
+How to read these numbers:
+
+- They come from development builds on one machine. Timings vary a lot between runs, so treat small differences as noise. The Vanilla row and the two survival Sodium (GL) rows are the middle result of three completed runs each.
+- Build time covers only the greedy meshing step, not the whole chunk build.
+- Quad reduction counts only faces the mod can merge, not all terrain.
+- Saved memory assumes the vanilla vertex size. Sodium's vertices are smaller, so its real saving is lower.
+- The FPS column was recorded with the mod enabled, so it does not show a gain by itself. See the comparison below.
+
+#### FPS with the mod on and off
+
+Sodium (Vulkan), default mode, switching the mod on and off three times at one spot. Each figure is the average of 4 to 5 readings.
+
+| Scene | Mod on | Mod off | Result |
+|---|---|---|---|
+| Superflat test world (-95.5% quads) | 347, 307, 278 FPS | 286, 251, 234 FPS | About 15% faster with the mod |
+| Survival birch forest (-20.6% quads) | 185, 139, 122 FPS | 168, 116, 124 FPS | No measurable difference |
+
+FPS fell during both tests, probably from heat, so the 15% compares each reading with the ones just before and after it.
+
+Both tests used RGSS texture filtering. Merged faces skip RGSS, which is cheaper per pixel, so part of the 15% may come from that rather than from having fewer quads.
+
 ## Building from Source
 
 ```bash

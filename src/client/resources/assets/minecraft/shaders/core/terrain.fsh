@@ -11,7 +11,7 @@ in float cylindricalVertexDistance;
 in vec4 vertexColor;
 in vec2 texCoord0;
 in vec3 blockPos;
-in float greedyFaceId;
+flat in int greedyFaceId;
 
 out vec4 fragColor;
 
@@ -78,17 +78,17 @@ vec4 sampleRGSS(sampler2D source, vec2 uv, vec2 pixelSize) {
 }
 
 void main() {
-    int faceId = int(round(greedyFaceId));
+    int faceId = greedyFaceId;
     bool isGreedy = faceId >= 234 && faceId <= 251;
 
     vec4 color;
     if (isGreedy) {
         int spritePixels;
         int face; // 0=DOWN 1=UP 2=NORTH 3=SOUTH 4=WEST 5=EAST
-        if (faceId >= 234 && faceId <= 239) {
+        if (faceId <= 239) {
             spritePixels = 64;
             face = faceId - 234;
-        } else if (faceId >= 240 && faceId <= 245) {
+        } else if (faceId <= 245) {
             spritePixels = 32;
             face = faceId - 240;
         } else {

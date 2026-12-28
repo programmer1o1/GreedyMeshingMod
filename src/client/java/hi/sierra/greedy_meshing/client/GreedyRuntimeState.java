@@ -8,19 +8,22 @@ import hi.sierra.greedy_meshing.GreedyConfig;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
 
 public final class GreedyRuntimeState {
-    private static Method irisGetInstance;
-    private static Method irisIsShaderPackInUse;
-    private static boolean irisChecked;
+    private static MethodHandle irisGetInstance;
+    private static MethodHandle irisIsShaderPackInUse;
+    private static volatile boolean irisChecked;
 
     private static Object sableCompanionInstance;
-    private static Method sableGetContaining;
-    private static boolean sableChecked;
+    private static MethodHandle sableGetContaining;
+    private static volatile boolean sableChecked;
 
     private static final String BACKEND_NAME = FabricLoader.getInstance().isModLoaded("vulkanmod") ? "VulkanMod"
             : FabricLoader.getInstance().isModLoaded("sodium") ? "Sodium"
@@ -108,24 +111,34 @@ public final class GreedyRuntimeState {
 
     public static boolean isShaderPackActive() {
         if (!irisChecked) {
-            irisChecked = true;
-            try {
-                Class<?> irisApi = Class.forName("net.irisshaders.iris.api.v0.IrisApi");
-                irisGetInstance = irisApi.getMethod("getInstance");
-                Object instance = irisGetInstance.invoke(null);
-                irisIsShaderPackInUse = instance.getClass().getMethod("isShaderPackInUse");
-            } catch (Exception ignored) {
-                irisGetInstance = null;
-                irisIsShaderPackInUse = null;
-            }
+            resolveIris();
         }
         if (irisGetInstance == null || irisIsShaderPackInUse == null) return false;
         try {
-            Object instance = irisGetInstance.invoke(null);
+            Object instance = irisGetInstance.invoke();
             return (boolean) irisIsShaderPackInUse.invoke(instance);
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    private static synchronized void resolveIris() {
+        if (irisChecked) return;
+        try {
+            Class<?> irisApi = Class.forName("net.irisshaders.iris.api.v0.IrisApi");
+            MethodHandles.Lookup lookup = MethodHandles.publicLookup();
+            MethodHandle getInst = lookup.findStatic(irisApi, "getInstance", MethodType.methodType(irisApi))
+                    .asType(MethodType.methodType(Object.class));
+            Object sample = getInst.invoke();
+            MethodHandle inUse = lookup.findVirtual(sample.getClass(), "isShaderPackInUse", MethodType.methodType(boolean.class))
+                    .asType(MethodType.methodType(boolean.class, Object.class));
+            irisGetInstance = getInst;
+            irisIsShaderPackInUse = inUse;
+        } catch (Throwable ignored) {
+            irisGetInstance = null;
+            irisIsShaderPackInUse = null;
+        }
+        irisChecked = true;
     }
 
     /**
@@ -137,16 +150,7 @@ public final class GreedyRuntimeState {
      */
     public static boolean isInSableSubLevel(int chunkX, int chunkZ) {
         if (!sableChecked) {
-            sableChecked = true;
-            try {
-                Class<?> api = Class.forName("dev.ryanhcode.sable.companion.SableCompanion");
-                sableCompanionInstance = api.getField("INSTANCE").get(null);
-                sableGetContaining = api.getMethod("getContaining",
-                        net.minecraft.world.level.Level.class, int.class, int.class);
-            } catch (Throwable ignored) {
-                sableCompanionInstance = null;
-                sableGetContaining = null;
-            }
+            resolveSable();
         }
         if (sableGetContaining == null) {
             return false;
@@ -160,6 +164,23 @@ public final class GreedyRuntimeState {
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    private static synchronized void resolveSable() {
+        if (sableChecked) return;
+        try {
+            Class<?> api = Class.forName("dev.ryanhcode.sable.companion.SableCompanion");
+            Object inst = api.getField("INSTANCE").get(null);
+            Method m = api.getMethod("getContaining", net.minecraft.world.level.Level.class, int.class, int.class);
+            MethodHandle mh = MethodHandles.publicLookup().unreflect(m)
+                    .asType(MethodType.methodType(Object.class, Object.class, net.minecraft.world.level.Level.class, int.class, int.class));
+            sableCompanionInstance = inst;
+            sableGetContaining = mh;
+        } catch (Throwable ignored) {
+            sableCompanionInstance = null;
+            sableGetContaining = null;
+        }
+        sableChecked = true;
     }
 
     public static String inactiveReason() {

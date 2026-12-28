@@ -74,23 +74,52 @@ public final class GreedyMeshingClient implements ClientModInitializer {
                 //? if UNOBFUSCATED {
                 /*dispatcher.register(ClientCommands.literal("greedybench")
                         .executes(context -> {
-                            GreedyBench.start(Minecraft.getInstance(), 1);
+                            GreedyBench.start(Minecraft.getInstance(), 5);
                             return 1;
                         })
+                        .then(ClientCommands.literal("cancel").executes(context -> {
+                            GreedyBench.cancel(Minecraft.getInstance());
+                            return 1;
+                        }))
+                        .then(ClientCommands.literal("report").executes(context -> {
+                            GreedyBench.printLastReport(Minecraft.getInstance());
+                            return 1;
+                        }))
+                        .then(ClientCommands.literal("copy").executes(context -> {
+                            GreedyBench.copyLastReport(Minecraft.getInstance());
+                            return 1;
+                        }))
                         .then(ClientCommands.argument("rounds", IntegerArgumentType.integer(1, 50))
-                *///?} else {
-                dispatcher.register(ClientCommandManager.literal("greedybench")
-                        .executes(context -> {
-                            GreedyBench.start(Minecraft.getInstance(), 1);
-                            return 1;
-                        })
-                        .then(ClientCommandManager.argument("rounds", IntegerArgumentType.integer(1, 50))
-                //?}
                                 .executes(context -> {
                                     GreedyBench.start(Minecraft.getInstance(),
                                             IntegerArgumentType.getInteger(context, "rounds"));
                                     return 1;
                                 }))));
+                *///?} else {
+                dispatcher.register(ClientCommandManager.literal("greedybench")
+                        .executes(context -> {
+                            GreedyBench.start(Minecraft.getInstance(), 5);
+                            return 1;
+                        })
+                        .then(ClientCommandManager.literal("cancel").executes(context -> {
+                            GreedyBench.cancel(Minecraft.getInstance());
+                            return 1;
+                        }))
+                        .then(ClientCommandManager.literal("report").executes(context -> {
+                            GreedyBench.printLastReport(Minecraft.getInstance());
+                            return 1;
+                        }))
+                        .then(ClientCommandManager.literal("copy").executes(context -> {
+                            GreedyBench.copyLastReport(Minecraft.getInstance());
+                            return 1;
+                        }))
+                        .then(ClientCommandManager.argument("rounds", IntegerArgumentType.integer(1, 50))
+                                .executes(context -> {
+                                    GreedyBench.start(Minecraft.getInstance(),
+                                            IntegerArgumentType.getInteger(context, "rounds"));
+                                    return 1;
+                                }))));
+                //?}
     }
 
     private static void onClientTick(Minecraft mc) {

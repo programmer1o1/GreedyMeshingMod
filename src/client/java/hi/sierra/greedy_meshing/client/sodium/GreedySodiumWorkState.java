@@ -22,11 +22,15 @@ import java.util.Arrays;
 public final class GreedySodiumWorkState {
     private static final int CELLS = GreedyMesher.SECTION_SIZE * GreedyMesher.SECTION_SIZE * GreedyMesher.SECTION_SIZE;
     private final BlockState[] sectionStates = new BlockState[CELLS];
-    private final long[][] faceMergeKeys = new long[6][CELLS];
+    private final int[][] faceMergeKeys = new int[6][CELLS];
+    private final int[] eligibleIndices = new int[CELLS];
     private ChunkBuildContext buildContext;
     private BlockAndTintGetter world;
     private BlockRenderer blockRenderer;
-    private BlockPos sectionOrigin;
+    private int baseX;
+    private int baseY;
+    private int baseZ;
+    private boolean hasOrigin;
     // Decided once per build (see GreedyVanillaWorkState.greedyActive) so every hook agrees.
     private boolean greedyActive;
     private long sectionKey = Long.MIN_VALUE;
@@ -49,32 +53,48 @@ public final class GreedySodiumWorkState {
     public final float[] scratchTintG = new float[4];
     public final float[] scratchTintB = new float[4];
 
-    public void reset(ChunkBuildContext context) {
+    public void reset(ChunkBuildContext context, int originX, int originY, int originZ, long sectionKey) {
+        clearTouchedStates();
         this.buildContext = context;
         this.world = null;
         this.blockRenderer = null;
-        this.sectionOrigin = null;
-        this.greedyActive = GreedyRuntimeState.isRuntimeGreedyActive();
-        this.sectionKey = Long.MIN_VALUE;
+        this.baseX = originX;
+        this.baseY = originY;
+        this.baseZ = originZ;
+        this.hasOrigin = true;
+        this.greedyActive = GreedyRuntimeState.isRuntimeGreedyActive(originX >> 4, originZ >> 4);
+        this.sectionKey = sectionKey;
         this.eligibleCount = 0;
         this.captureDebug = GreedyConfig.debugWireframe() || GreedyConfig.debugTrianglesHud() || GreedyConfig.debugComparison();
         this.lastVerdictState = null;
-        Arrays.fill(this.sectionStates, null);
     }
 
     /**
      * Called when a section build finishes. The state object is kept on its worker thread (it holds
-     * ~200 KiB of reusable arrays that used to be reallocated for every section), so only the
-     * references into the finished build are dropped here.
+     * reusable arrays that used to be reallocated for every section), so only the references into
+     * the finished build are dropped here.
      */
     public void release() {
+        clearTouchedStates();
         this.buildContext = null;
         this.world = null;
         this.blockRenderer = null;
-        this.sectionOrigin = null;
+        this.hasOrigin = false;
         this.lastVerdictState = null;
         this.sectionCache.end();
         this.scratchLighting.cache = null;
+    }
+
+    private void clearTouchedStates() {
+        int count = this.eligibleCount;
+        if (count > 0) {
+            BlockState[] states = this.sectionStates;
+            int[] indices = this.eligibleIndices;
+            for (int i = 0; i < count; i++) {
+                states[indices[i]] = null;
+            }
+            this.eligibleCount = 0;
+        }
     }
 
     public boolean lastVerdictFor(BlockState state) {
@@ -114,13 +134,20 @@ public final class GreedySodiumWorkState {
         this.blockRenderer = blockRenderer;
     }
 
-    public BlockPos sectionOrigin() {
-        return sectionOrigin;
+    public boolean hasOrigin() {
+        return hasOrigin;
     }
 
-    public void sectionOrigin(BlockPos sectionOrigin) {
-        this.sectionOrigin = sectionOrigin;
-        this.greedyActive = GreedyRuntimeState.isRuntimeGreedyActive(sectionOrigin);
+    public int baseX() {
+        return baseX;
+    }
+
+    public int baseY() {
+        return baseY;
+    }
+
+    public int baseZ() {
+        return baseZ;
     }
 
     public boolean greedyActive() {
@@ -131,23 +158,26 @@ public final class GreedySodiumWorkState {
         return sectionKey;
     }
 
-    public void sectionKey(long sectionKey) {
-        this.sectionKey = sectionKey;
-    }
-
     public int eligibleCount() {
         return eligibleCount;
     }
 
-    public void incrementEligibleCount() {
-        this.eligibleCount++;
+    public int[] eligibleIndices() {
+        return eligibleIndices;
+    }
+
+    public void addEligible(int idx, BlockState state) {
+        if (sectionStates[idx] == null) {
+            eligibleIndices[eligibleCount++] = idx;
+        }
+        sectionStates[idx] = state;
     }
 
     public boolean captureDebug() {
         return captureDebug;
     }
 
-    public long[][] faceMergeKeys() {
+    public int[][] faceMergeKeys() {
         return faceMergeKeys;
     }
 }

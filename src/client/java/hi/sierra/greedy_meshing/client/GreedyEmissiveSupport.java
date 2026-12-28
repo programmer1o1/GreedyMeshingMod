@@ -9,12 +9,35 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.resources.ResourceLocation;
 //?}
 
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+
 /** Resolves the conventional OptiFine/Iris {@code _e} companion texture for a block sprite. */
 public final class GreedyEmissiveSupport {
+    private static final ConcurrentHashMap<TextureAtlasSprite, Optional<TextureAtlasSprite>> CACHE =
+            new ConcurrentHashMap<>();
+
     private GreedyEmissiveSupport() {
     }
 
+    public static void clearCache() {
+        CACHE.clear();
+    }
+
     public static TextureAtlasSprite find(TextureAtlasSprite base) {
+        if (base == null) {
+            return null;
+        }
+        Optional<TextureAtlasSprite> cached = CACHE.get(base);
+        if (cached != null) {
+            return cached.orElse(null);
+        }
+        TextureAtlasSprite found = findUncached(base);
+        CACHE.put(base, Optional.ofNullable(found));
+        return found;
+    }
+
+    private static TextureAtlasSprite findUncached(TextureAtlasSprite base) {
         //? if UNOBFUSCATED {
         /*Minecraft mc = Minecraft.getInstance();
         Identifier baseId = base.contents().name();

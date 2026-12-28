@@ -1,5 +1,6 @@
 package hi.sierra.greedy_meshing.mixin.client;
 
+import hi.sierra.greedy_meshing.GreedyConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.core.SectionPos;
@@ -13,6 +14,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class ClientChunkCacheMixin {
     @Inject(method = "onLightUpdate", at = @At("TAIL"))
     private void greedyMeshing$markSectionDirtyOnLightUpdate(LightLayer layer, SectionPos sectionPos, CallbackInfo ci) {
+        if (!GreedyConfig.enabled()) {
+            return;
+        }
         Minecraft mc = Minecraft.getInstance();
         //? if >=26.2 {
         /*if (mc.levelExtractor != null) {

@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Performance
+- **Adaptive lighting subdivision**: Merged quads larger than `4×4` now emit as a single `W×H` quad whenever lighting and biome tint are uniform across the `4×4` lattice instead of unconditionally splitting into up to 16 sub-quads. Includes a fast packed-light pre-check for Aggressive Greedy mode so non-uniform quads bail out before smooth-lighting probes. Fullbright `_e` emissive overlays also emit as a single merged quad when the sprite size is supported by the greedy shader.
+- **Terrain shader optimizations (Vanilla, Sodium, VulkanMod)**: Switched the greedy face/sprite-size marker to a `flat` integer varying (`flat out/in int`) to eliminate per-fragment interpolation and `round()`; moved `dFdx`/`dFdy`/`sqrt` strictly inside the greedy branch so non-greedy terrain pays zero derivative overhead; merged duplicate greedy branches and reduced `textureSize(...)` calls to once per greedy fragment.
+- **VulkanMod directional face culling**: Opaque merged quads now route into the matching directional `QuadFacing` bucket when VulkanMod's `backFaceCulling` option is enabled.
+- **Shared face-layer and emissive caching**: Cached `GreedyEmissiveSupport.find(...)` (previously querying `ResourceManager` per emitted quad) and unified face-layer resolution in `GreedyFaceLayerCache` across Sodium, Vanilla, and VulkanMod, invalidated on resource reload.
+- **Lighting and work-state optimizations**:
+  - Deduplicated smooth lighting and biome tint lookups on `1×1` (4× fewer) and `1×N` / `N×1` (2× fewer) quads, added 4-cell single-corner AO sampling for larger sub-quads, and routed flat lighting and water surface checks through `GreedySectionCache`.
+  - Kept `ThreadLocal` work states alive across section builds on Vanilla and VulkanMod (`release()` instead of `remove()`), tracked sparse `eligibleIndices` across all three backends with O(`eligibleCount`) reset, shrank `faceMergeKeys` from `long[6][4096]` to `int[6][4096]`, eliminated per-sub-quad `GreedyQuad` allocations, cached Sodium's `(Material -> VertexConsumer)` lookup across consecutive quads, guarded `ClientChunkCacheMixin` light-update dirtying behind `GreedyConfig.enabled()`, and switched Iris/Sable soft-dependency calls to `MethodHandle`.
+
+### Changed
+- **Improved `/greedybench`**: Defaults to 5 rounds (1 warmup + 4 measured), adds `cancel`, `report`, and `copy` subcommands, reports per-section latency percentiles (`p50`/`p95`/`p99`/`max`), wall-clock rebuild burst time, quad/vertex reduction, estimated VRAM saved, and settled FPS, detects player movement, ignores stray background chunk ticks in live worlds, exports Markdown and JSON reports to `<gameDir>/greedy_meshing_bench/`, and prints a clickable `[Copy Markdown]` button in chat.
+
+### Measured (MC 26.3, RD 16, macOS 10-core)
+Build times cover only the greedy meshing step: the per-section average for each round, then the median across rounds. Quad reduction counts only faces the mod can merge. Unless noted, FPS was recorded with the mod enabled. All figures come from development builds.
+- **Test gallery (Sodium GL, ~924 sections)**: `0.085 ms` per section, about 2× faster than the previous build on the same backend (`0.207 to 0.242 ms`), `-96.1%` quads (`478k → 18.7k`), `193 FPS` median.
+- **Test gallery (Sodium Vulkan, ~922 sections)**: default mode varied between two runs, `0.078 ms` (`119 FPS`) and `0.362 ms` (`212 FPS`), both `-95.9%` quads; `0.116 ms` / `-97.7%` quads (`478k → 10.9k`, `196 FPS`) in Aggressive Greedy mode.
+- **Test gallery (Vanilla Vulkan, ~338 sections, middle of three runs)**: `0.305 ms` per section, about 1.7× faster than `0.6.3` (`0.518 ms`) in alternating runs, `-91.0%` quads (`178k → 16.0k`), `297 FPS` median.
+- **Survival world (Sodium GL, ~2,650 sections, middle of three completed runs)**: `0.246 ms` / `-20.9%` quads (`79 FPS`) in default mode; `0.287 ms` / `-51.3%` quads (`65 FPS`, `-1.85M` verts / ~56.3 MiB est.) in Aggressive Greedy mode.
+- **Survival world (Sodium Vulkan, ~2,620 sections)**: `1.665 ms` / `-20.9%` quads (`101 FPS`) in default mode; `0.911 ms` / `-51.3%` quads (`99 FPS`, `-1.83M` verts / ~55.9 MiB est.) in Aggressive Greedy mode.
+- **FPS with the mod on and off (Sodium Vulkan, default mode)**: about 15% higher with the mod in a superflat test world; no measurable difference in a survival birch forest.
+
 ## [0.6.3]
 
 ### Added

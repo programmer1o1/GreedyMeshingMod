@@ -67,6 +67,10 @@ public final class GreedyMesher {
         return binaryKeyedSweep(blocks, faceMasks, mergeKeys);
     }
 
+    public static List<GreedyQuad> meshWithKeys(BlockState[] blocks, BitSet[] faceMasks, int[][] mergeKeys) {
+        return binaryKeyedSweepInt(blocks, faceMasks, mergeKeys);
+    }
+
     // ── Scalar sweep (callback-based visibility) ─────────────────────
 
     private static List<GreedyQuad> sweep(
@@ -311,6 +315,120 @@ public final class GreedyMesher {
                     // probe a small open-addressed table: a slice has at most 256 cells, so a 512-slot
                     // table stays at most half full and lookups stay O(1) where the old linear scan was
                     // O(groups) per cell (it dominated sections with many AO/light variants).
+                    if (lastGid >= 0 && keys[lastGid] == ck) {
+                        gid = lastGid;
+                    } else {
+                        slot = (int) ((ck * 0x9E3779B97F4A7C15L) >>> (64 - BinarySweepState.HASH_BITS));
+                        while (hStamp[slot] == stamp) {
+                            if (hKey[slot] == ck) { gid = hVal[slot]; break; }
+                            slot = (slot + 1) & BinarySweepState.HASH_MASK;
+                        }
+                    }
+                    if (gid == -1) {
+                        if (nGroups >= BinarySweepState.CAP) {
+                            if (!capWarned) {
+                                capWarned = true;
+                                LOGGER.warn("Greedy Meshing: hit BinarySweepState.CAP ({}) distinct merge-key groups "
+                                        + "in one depth-slice (face={}, depth={}): faces needing a further group in "
+                                        + "this slice were skipped (not merged, not emitted). Prints once.",
+                                        BinarySweepState.CAP, dir, depth);
+                            }
+                            continue;
+                        }
+                        gid = nGroups++;
+                        keys[gid] = ck;
+                        origins[gid] = bi;
+                        hStamp[slot] = stamp;
+                        hKey[slot] = ck;
+                        hVal[slot] = gid;
+                        for (int r = 0; r < SECTION_SIZE; r++) rows[gid * SECTION_SIZE + r] = 0;
+                    }
+                    lastGid = gid;
+                    rows[gid * SECTION_SIZE + row] |= 1 << col;
+                }
+
+                for (int g = 0; g < nGroups; g++) {
+                    int base = g * SECTION_SIZE;
+                    BlockState block = blocks[origins[g]];
+
+                    for (int row = 0; row < SECTION_SIZE; row++) {
+                        int bits = rows[base + row];
+                        while (bits != 0) {
+                            int col = Integer.numberOfTrailingZeros(bits);
+                            int w = Integer.numberOfTrailingZeros(~(bits >>> col));
+                            int span = ((1 << w) - 1) << col;
+
+                            int h = 1;
+                            while (row + h < SECTION_SIZE
+                                    && (rows[base + row + h] & span) == span) h++;
+
+                            for (int dr = 0; dr < h; dr++) rows[base + row + dr] &= ~span;
+
+                            int qi = lookup[row * SECTION_SIZE + col];
+                            out.add(new GreedyQuad(dir,
+                                    qi & 0xF, (qi >> 8) & 0xF, (qi >> 4) & 0xF,
+                                    w, h, block));
+
+                            bits = rows[base + row];
+                        }
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private static List<GreedyQuad> binaryKeyedSweepInt(
+            BlockState[] blocks, BitSet[] faceMasks, int[][] mergeKeys) {
+
+        List<GreedyQuad> out = new ArrayList<>(256);
+        BinarySweepState bw = BIN_SWEEP_TL.get();
+        int[] rows = bw.rows;
+        long[] keys = bw.keys;
+        int[] origins = bw.origins;
+
+        int[] depthCells = bw.depthCells;
+        int[] depthCounts = bw.depthCounts;
+
+        for (Direction dir : ALL_FACES) {
+            int fi = dir.ordinal();
+            BitSet visible = faceMasks[fi];
+            if (visible.isEmpty()) continue;
+
+            int[] faceKeys = mergeKeys[fi];
+            int[][] table = SWEEP_TO_BLOCK[fi];
+            int[] inverse = BLOCK_TO_SWEEP[fi];
+
+            java.util.Arrays.fill(depthCounts, 0);
+            for (int bi = visible.nextSetBit(0); bi >= 0; bi = visible.nextSetBit(bi + 1)) {
+                if (blocks[bi] == null) continue;
+                int depth = inverse[bi] >>> 8;
+                depthCells[(depth << 8) + depthCounts[depth]++] = bi;
+            }
+
+            for (int depth = 0; depth < SECTION_SIZE; depth++) {
+                int cellCount = depthCounts[depth];
+                if (cellCount == 0) continue;
+
+                int[] lookup = table[depth];
+                int cellBase = depth << 8;
+                int nGroups = 0;
+                int lastGid = -1;
+                int stamp = bw.nextStamp();
+                int[] hStamp = bw.hashStamp;
+                long[] hKey = bw.hashKey;
+                int[] hVal = bw.hashVal;
+
+                for (int c = 0; c < cellCount; c++) {
+                    int bi = depthCells[cellBase + c];
+                    BlockState block = blocks[bi];
+                    int packed = inverse[bi];
+                    int row = (packed >>> 4) & 0xF;
+                    int col = packed & 0xF;
+
+                    long ck = ((long) System.identityHashCode(block) << 32) | (faceKeys[bi] & 0xFFFFFFFFL);
+                    int gid = -1;
+                    int slot = -1;
                     if (lastGid >= 0 && keys[lastGid] == ck) {
                         gid = lastGid;
                     } else {
