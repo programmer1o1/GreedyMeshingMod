@@ -184,8 +184,8 @@ public abstract class VulkanShaderMixin {
                         + "    vec2 _gm_TexCoord = texCoord0;\n"
                         + "    vec2 _gm_du = vec2(0.0);\n"
                         + "    vec2 _gm_dv = vec2(0.0);\n"
+                        + "    int _gm_spritePixels = 16;\n"
                         + "    if (_gm_isGreedy) {\n"
-                        + "        int _gm_spritePixels;\n"
                         + "        int _gm_face;\n"
                         + "        if (_gm_faceId <= 239) { _gm_spritePixels = 64; _gm_face = _gm_faceId - 234; }\n"
                         + "        else if (_gm_faceId <= 245) { _gm_spritePixels = 32; _gm_face = _gm_faceId - 240; }\n"
@@ -214,10 +214,17 @@ public abstract class VulkanShaderMixin {
                 "texture(Sampler0, _gm_TexCoord)",
                 "(_gm_isGreedy ? textureGrad(Sampler0, _gm_TexCoord, _gm_du, _gm_dv) : texture(Sampler0, _gm_TexCoord))"
         );
+        // Builds with sampleNearest() bind a linear sampler and rely on that helper to keep texels crisp,
+        // so a bare textureGrad() blurs merged faces. As in the vanilla terrain.fsh, only 16x sprites use
+        // it: the correction is calibrated for them, and larger sprites keep the resource pack's filtering.
         String rgssSampling = "(UseRgss == 1 ? sampleRGSS(Sampler0, _gm_TexCoord, TexelSize) : sampleNearest(Sampler0, _gm_TexCoord, TexelSize))";
         patched = patched.replace(
                 rgssSampling,
-                "(_gm_isGreedy ? textureGrad(Sampler0, _gm_TexCoord, _gm_du, _gm_dv) : " + rgssSampling + ")"
+                "(_gm_isGreedy ? (_gm_spritePixels > 16"
+                        + " ? textureGrad(Sampler0, _gm_TexCoord, _gm_du, _gm_dv)"
+                        + " : sampleNearest(Sampler0, _gm_TexCoord, TexelSize, _gm_du, _gm_dv,"
+                        + " max(sqrt(_gm_du * _gm_du + _gm_dv * _gm_dv), vec2(1.0e-8))))"
+                        + " : " + rgssSampling + ")"
         );
         return patched;
     }

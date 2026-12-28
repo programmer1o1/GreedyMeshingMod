@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 - **Improved `/greedybench`**: Defaults to 5 rounds (1 warmup + 4 measured), adds `cancel`, `report`, and `copy` subcommands, reports per-section latency percentiles (`p50`/`p95`/`p99`/`max`), wall-clock rebuild burst time, quad/vertex reduction, estimated VRAM saved, and settled FPS, detects player movement, ignores stray background chunk ticks in live worlds, exports Markdown and JSON reports to `<gameDir>/greedy_meshing_bench/`, and prints a clickable `[Copy Markdown]` button in chat.
 
+### Fixed
+- **Blurry merged blocks on VulkanMod**: merged faces skipped the `sampleNearest` helper that newer VulkanMod builds use to keep pixels sharp, so stone bricks, grass and other merged blocks looked smoothed up close. Merged 16x textures now use it, matching the vanilla shader path. Confirmed on 1.21.11; the bug dates back to `0.5.4`.
+
 ### Measured (MC 26.3, RD 16, macOS 10-core)
 Build times cover only the greedy meshing step: the per-section average for each round, then the median across rounds. Quad reduction counts only faces the mod can merge. Unless noted, FPS was recorded with the mod enabled. All figures come from development builds.
 - **Test gallery (Sodium GL, ~924 sections)**: `0.085 ms` per section, about 2× faster than the previous build on the same backend (`0.207 to 0.242 ms`), `-96.1%` quads (`478k → 18.7k`), `193 FPS` median.
