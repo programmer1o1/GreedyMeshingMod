@@ -14,7 +14,7 @@ Instead of rendering each block face as a separate quad, Greedy Meshing scans ea
   boundaries for even fewer quads, at the cost of slightly coarser lighting
 - Sodium compatible
 - VulkanMod compatible (1.21-1.21.5, 1.21.9-1.21.11, 26.1-26.1.2. 1.21.6-1.21.8 not available, VulkanMod was never released for those)
-- Works with Minecraft 26.2's native experimental Vulkan rendering backend
+- Works with Minecraft's own Vulkan rendering backend (26.2 and newer), with or without Sodium
 - F3 debug overlay showing quad reduction stats
 - Debug wireframe overlay (configurable via Mod Menu)
 - Split-screen comparison mode (greedy vs vanilla)
