@@ -11,6 +11,15 @@ import net.minecraft.client.gui.components.debug.DebugScreenEntryList;
 import net.minecraft.client.gui.components.debug.DebugScreenEntryStatus;
 import net.minecraft.client.gui.components.debug.DebugScreenDisplayer;
 import net.minecraft.resources.Identifier;
+//? if >=26.4 {
+/^import net.minecraft.client.gui.components.debug.DebugGroup;
+import net.minecraft.core.Registry;
+import net.minecraft.core.WritableRegistry;
+import net.minecraft.network.chat.Component;
+
+import java.util.Optional;
+import java.util.OptionalInt;
+^///?}
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
 import org.spongepowered.asm.mixin.Mixin;
@@ -25,6 +34,16 @@ import java.util.Map;
 @Mixin(value = DebugScreenEntries.class, remap = false)
 public abstract class DebugScreenOverlayMixin {
 
+    //? if >=26.4 {
+    /^@Unique
+    private static final DebugGroup GREEDY_MESHING$GROUP = new DebugGroup(
+            Component.literal("Greedy Meshing"), OptionalInt.empty(), Optional.empty()) {
+    };
+
+    @Inject(method = "bootstrap", at = @At("TAIL"))
+    private static void greedyMeshing$registerDebugEntry(WritableRegistry<DebugScreenEntry> registry, CallbackInfo ci) {
+        Registry.register(registry, Identifier.fromNamespaceAndPath("greedy_meshing", "stats"), new DebugScreenEntry() {
+    ^///?} else {
     @Shadow
     private static Identifier register(Identifier id, DebugScreenEntry entry) {
         throw new AssertionError();
@@ -33,6 +52,7 @@ public abstract class DebugScreenOverlayMixin {
     @Inject(method = "<clinit>", at = @At("TAIL"))
     private static void greedyMeshing$registerDebugEntry(CallbackInfo ci) {
         register(Identifier.fromNamespaceAndPath("greedy_meshing", "stats"), new DebugScreenEntry() {
+    //?}
             @Override
             public void display(DebugScreenDisplayer displayer, Level level, LevelChunk clientChunk, LevelChunk serverChunk) {
                 if (!GreedyConfig.enabled() || !GreedyConfig.debugScreenOverlay()) return;
@@ -48,7 +68,11 @@ public abstract class DebugScreenOverlayMixin {
                 long saved = stats.liveSavedQuads();
                 float pct = vanillaQuads > 0 ? (saved * 100.0f / vanillaQuads) : 0;
 
+                //? if >=26.4 {
+                /^DebugGroup groupId = GREEDY_MESHING$GROUP;
+                ^///?} else {
                 Identifier groupId = Identifier.fromNamespaceAndPath("greedy_meshing", "stats_group");
+                //?}
                 java.util.List<String> lines = new java.util.ArrayList<>();
                 lines.add("[Greedy Meshing] " + (active ? "Active" : "Inactive: " + GreedyRuntimeState.inactiveReason()));
                 lines.add("Backend: " + GreedyRuntimeState.backendName()

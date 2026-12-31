@@ -94,6 +94,8 @@ jobs:
             ["26.1.2"]="26.1.2"
             ["26.2"]="26.2"
             ["26.3"]="26.3"
+            ["26.4"]="26.4"
+            ["26.4.1"]="26.4.1"
           )
 
           for ver in "${!MC_VERSIONS[@]}"; do
@@ -118,7 +120,7 @@ jobs:
                 \"game_versions\": [\"${mc_ver}\"],
                 \"version_type\": \"release\",
                 \"loaders\": [\"fabric\"],
-                \"featured\": $([ "$ver" = "26.3" ] && echo true || echo false),
+                \"featured\": $([ "$ver" = "26.4.1" ] && echo true || echo false),
                 \"environment\": \"client_only\",
                 \"changelog\": \"See the full changelog: https://github.com/programmer1o1/GreedyMeshingMod/releases/tag/v${VERSION}\",
                 \"project_id\": \"yOnoFrVo\",

@@ -52,7 +52,9 @@ public final class GreedyMeshingClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
-        //? if UNOBFUSCATED {
+        //? if >=26.4 {
+        /*LevelRenderEvents.COLLECT_SUBMITS.register(GreedyWireframeRenderer::render);
+        *///?} else if UNOBFUSCATED {
         /*LevelRenderEvents.AFTER_SOLID_FEATURES.register(GreedyWireframeRenderer::render);
         *///?} else if <1.21.2 {
         /*WorldRenderEvents.AFTER_ENTITIES.register(GreedyWireframeRenderer::render);
@@ -63,7 +65,10 @@ public final class GreedyMeshingClient implements ClientModInitializer {
         // DebugRenderer.render TAIL hook (DebugRendererMixin), since WorldRenderEvents shimmers under
         // VulkanMod 0.5.x and DebugRenderer.render was the only stable hook there; 1.21.11 -> the new
         // .world.WorldRenderEvents (vanilla removed DebugRenderer.render); 26.x -> LevelRenderEvents.
-        //? if >=1.21.9 {
+        //? if >=26.4 {
+        /*HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, DEBUG_HUD_ID,
+                graphics -> GreedyDebugHudRenderer.render(graphics, net.minecraft.client.DeltaTracker.ZERO));
+        *///?} else if >=1.21.9 {
         /*HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, DEBUG_HUD_ID, GreedyDebugHudRenderer::render);
         *///?} else {
         HudRenderCallback.EVENT.register(GreedyDebugHudRenderer::render);

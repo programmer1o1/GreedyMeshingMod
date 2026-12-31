@@ -2,7 +2,9 @@ package hi.sierra.greedy_meshing.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-//? if UNOBFUSCATED {
+//? if >=26.4 {
+/*import net.fabricmc.fabric.api.client.rendering.v1.level.LevelSubmitContext;
+*///?} else if UNOBFUSCATED {
 /*import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 *///?} else if >=1.21.11 {
 /*import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderContext;
@@ -37,7 +39,11 @@ public final class GreedyWireframeRenderer {
     }
 
     //? if >=26.2 {
-    /*public static void render(LevelRenderContext context) {
+    /*//? if >=26.4 {
+    /^public static void render(LevelSubmitContext context) {
+    ^///?} else {
+    public static void render(LevelRenderContext context) {
+    //?}
         boolean drawWireframe = GreedyConfig.debugWireframe();
         boolean drawTriangles = GreedyConfig.debugTrianglesHud();
         boolean drawComparison = GreedyConfig.debugComparison();

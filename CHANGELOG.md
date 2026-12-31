@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Minecraft 26.4 and 26.4.1 support** for the vanilla renderer and Sodium `0.9.4`, on both OpenGL and Vulkan. Minecraft 26.4 changed how terrain is stored and drawn, so merged faces are now written in its new per-face format there. VulkanMod has no build for these versions, and the experimental Nvidium support stays limited to 26.3.
+
+### Changed
+- Building from source now uses Gradle `9.8.2`; 26.4 and 26.4.1 use Loom `1.19.7`.
+
 ## [0.6.4]
 
 ### Performance

@@ -54,7 +54,7 @@ Compare chunk build times, and check the scenes above look identical to the old 
 
 - `/datapack list` shows whether `file/greedy_test_pack` is available, enabled or flagged incompatible.
 - Force it with `/datapack enable "file/greedy_test_pack"`, then `/reload`.
-- The pack declares formats 48 (1.21.1) through 121 (26.3). If a version complains, edit `pack.mcmeta`
+- The pack declares formats 48 (1.21.1) through 129 (26.4.1). If a version complains, edit `pack.mcmeta`
   (1.21.9+ uses `min_format`/`max_format`; 1.21.1-1.21.8 use `pack_format`), or rerun
   `python3 testing/generate_test_pack.py` after changing the numbers in it.
 - Functions only use `fill`, `setblock`, `fillbiome`, `forceload`, `summon`, `kill`, `tp`, `time`, `weather`.

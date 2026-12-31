@@ -439,10 +439,17 @@ public abstract class SodiumChunkBuilderMeshingTaskMixin {
                     } else {
                         lastMaterial = material;
                         ChunkModelBuilder modelBuilder = buffers.get(material);
+                        //? if >=26.4 {
+                        /*consumer = new hi.sierra.greedy_meshing.client.sodium.GreedySodiumQuadConsumer(modelBuilder, material, collector);
+                        *///?} else {
                         consumer = modelBuilder.asFallbackVertexConsumer(material, collector);
+                        //?}
                         lastConsumer = consumer;
                     }
                     if (consumer == null) continue;
+                    //? if >=26.4 {
+                    /*((hi.sierra.greedy_meshing.client.sodium.GreedySodiumQuadConsumer) consumer).sprite(layer.sprite());
+                    *///?}
 
                     if (shaderPackActive || !layer.supportsMergedShader()) {
                         emittedQuads += emitTiledQuads(consumer, quad, top,
@@ -468,9 +475,17 @@ public abstract class SodiumChunkBuilderMeshingTaskMixin {
                             *///?} else {
                             net.caffeinemc.mods.sodium.client.render.chunk.terrain.material.Material emissiveMaterial = DefaultMaterials.CUTOUT;
                             //?}
+                            //? if >=26.4 {
+                            /*emissiveConsumerCached = new hi.sierra.greedy_meshing.client.sodium.GreedySodiumQuadConsumer(
+                                    buffers.get(emissiveMaterial), emissiveMaterial, collector);
+                            *///?} else {
                             emissiveConsumerCached = buffers.get(emissiveMaterial)
                                     .asFallbackVertexConsumer(emissiveMaterial, collector);
+                            //?}
                         }
+                        //? if >=26.4 {
+                        /*((hi.sierra.greedy_meshing.client.sodium.GreedySodiumQuadConsumer) emissiveConsumerCached).sprite(emissive);
+                        *///?}
                         if (emissiveConsumerCached != null) {
                             if (!shaderPackActive && layer.emissiveSupportsMergedShader()) {
                                 emittedQuads += emitMergedEmissiveQuad(emissiveConsumerCached, quad, top,

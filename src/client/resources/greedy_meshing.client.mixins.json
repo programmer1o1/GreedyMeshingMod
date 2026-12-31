@@ -8,6 +8,7 @@
     "DebugRendererMixin",
     "DebugScreenEntryListMixin",
     "DebugScreenOverlayMixin",
+    "SectionBufferBuilderMixin",
     "SectionCompilerMixin",
     "SectionCompilerResultsAccessor"
   ],

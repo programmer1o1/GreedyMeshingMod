@@ -4,6 +4,9 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.mojang.blaze3d.vertex.BufferBuilder;
+//? if >=26.4 {
+/*import com.mojang.blaze3d.vertex.SectionBufferBuilder;
+*///?}
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import net.minecraft.client.Minecraft;
@@ -84,7 +87,14 @@ import java.util.Map;
 
 @Mixin(SectionCompiler.class)
 public abstract class SectionCompilerMixin {
-    //? if >=1.21.6 {
+    //? if >=26.4 {
+    /*@Shadow
+    protected abstract SectionBufferBuilder getOrBeginLayer(
+            Map<ChunkSectionLayer, SectionBufferBuilder> map,
+            SectionBufferBuilderPack pack,
+            ChunkSectionLayer layer
+    );
+    *///?} else if >=1.21.6 {
     /*@Shadow
     protected abstract BufferBuilder getOrBeginLayer(
             Map<ChunkSectionLayer, BufferBuilder> map,
@@ -241,7 +251,9 @@ public abstract class SectionCompilerMixin {
             VertexSorting vertexSorting,
             SectionBufferBuilderPack sectionBufferBuilderPack,
             CallbackInfoReturnable<SectionCompiler.Results> cir,
-            //? if >=1.21.6 {
+            //? if >=26.4 {
+            /*@Local Map<ChunkSectionLayer, SectionBufferBuilder> map
+            *///?} else if >=1.21.6 {
             /*@Local Map<ChunkSectionLayer, BufferBuilder> map
             *///?} else {
             @Local Map<RenderType, BufferBuilder> map
@@ -285,7 +297,10 @@ public abstract class SectionCompilerMixin {
                 float top = GreedyLighting.waterSurfaceTop(renderSectionRegion, sectionCache, quad.state(),
                         baseX + quad.x(), baseY + quad.y(), baseZ + quad.z(), work.scratchTintPos);
                 for (GreedyFaceLayerCache.FaceAppearance faceLayer : faceLayers) {
-                    //? if UNOBFUSCATED {
+                    //? if >=26.4 {
+                    /*VertexConsumer layerBuilder = work.quadConsumer.target(
+                            getOrBeginLayer(map, sectionBufferBuilderPack, faceLayer.layer()));
+                    *///?} else if UNOBFUSCATED {
                     /*BufferBuilder layerBuilder = getOrBeginLayer(map, sectionBufferBuilderPack, faceLayer.layer());
                     *///?} else {
                     BufferBuilder layerBuilder = getOrBeginLayer(map, sectionBufferBuilderPack,
@@ -308,7 +323,10 @@ public abstract class SectionCompilerMixin {
                     }
                     TextureAtlasSprite emissive = faceLayer.emissive();
                     if (emissive != null) {
-                        //? if >=1.21.6 {
+                        //? if >=26.4 {
+                        /*VertexConsumer emissiveBuilder = work.quadConsumer.target(
+                                getOrBeginLayer(map, sectionBufferBuilderPack, ChunkSectionLayer.CUTOUT));
+                        *///?} else if >=1.21.6 {
                         /*BufferBuilder emissiveBuilder = getOrBeginLayer(map, sectionBufferBuilderPack, ChunkSectionLayer.CUTOUT);
                         *///?} else {
                         BufferBuilder emissiveBuilder = getOrBeginLayer(map, sectionBufferBuilderPack, RenderType.cutout());

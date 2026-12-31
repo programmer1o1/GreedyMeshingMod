@@ -303,6 +303,16 @@ if (versionDir.exists()) {
     sourceSets.client.resources.srcDirs = ["${versionDir}/client/resources"] + clientResDirs
 }
 
+// A point release can share an earlier version's client resources (e.g. 26.4.1 uses 26.4's terrain
+// shaders) instead of carrying an identical copy. Placed before main resources so they win.
+def sharedOverlay = findProperty('deps.shared_overlay')
+if (sharedOverlay) {
+    def ownClientResDirs = sourceSets.client.resources.srcDirs.collect()
+    sourceSets.client.resources.srcDirs = [rootProject.file("versions/${sharedOverlay}/src/client/resources")] + ownClientResDirs
+    // Listing the directories by hand drops the link to the Stonecutter task that generates some of them.
+    tasks.named('processClientResources') { dependsOn 'stonecutterGenerateClient' }
+}
+
 processResources {
     inputs.property "version", project.version
     inputs.property "minecraft_version", project.minecraft_version

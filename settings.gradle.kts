@@ -20,6 +20,8 @@ stonecutter {
         vers("26.1.2", "26.1.2")
         vers("26.2", "26.2")
         vers("26.3", "26.3")
+        vers("26.4", "26.4")
+        vers("26.4.1", "26.4.1")
     }
     create(rootProject)
 }

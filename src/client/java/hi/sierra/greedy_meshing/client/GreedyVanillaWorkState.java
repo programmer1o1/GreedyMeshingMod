@@ -34,6 +34,9 @@ public final class GreedyVanillaWorkState {
     public final float[] scratchTintR = new float[4];
     public final float[] scratchTintG = new float[4];
     public final float[] scratchTintB = new float[4];
+    //? if >=26.4 {
+    /*public final GreedySectionQuadConsumer quadConsumer = new GreedySectionQuadConsumer();
+    *///?}
 
     public void reset(SectionPos sectionPos) {
         clearTouchedStates();
@@ -51,6 +54,9 @@ public final class GreedyVanillaWorkState {
         initialized = false;
         lastVerdictState = null;
         scratchLighting.cache = null;
+        //? if >=26.4 {
+        /*quadConsumer.release();
+        *///?}
     }
 
     private void clearTouchedStates() {

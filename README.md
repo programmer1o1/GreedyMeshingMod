@@ -30,7 +30,7 @@ Instead of rendering each block face as a separate quad, Greedy Meshing scans ea
 | Minecraft | Loader | Status |
 |-----------|--------|--------|
 | 1.21 - 1.21.11 | Fabric | Supported |
-| 26.1 - 26.3 | Fabric | Supported |
+| 26.1 - 26.4.1 | Fabric | Supported |
 | Any | NeoForge (via Sinytra Connector) | Not officially supported |
 
 Built with [Stonecutter](https://github.com/stonecutter-versioning/stonecutter) for multi-version support.

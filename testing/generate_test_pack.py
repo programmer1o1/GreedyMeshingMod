@@ -227,7 +227,7 @@ meta = {"pack": {
     "pack_format": 48,
     "supported_formats": {"min_inclusive": 48, "max_inclusive": 81},
     "min_format": 48,
-    "max_format": [121, 0],
+    "max_format": [129, 0],
 }}
 with open(os.path.join(PACK, "pack.mcmeta"), "w") as fh:
     json.dump(meta, fh, indent=2)
